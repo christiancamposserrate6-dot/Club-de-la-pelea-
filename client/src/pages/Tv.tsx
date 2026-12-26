@@ -1,27 +1,25 @@
 import { IMAGES, Logo, StageBackground } from "@/components/brand/Logo";
+import { GameBoardView, playableCount, turnsRemainingThisRound } from "@/components/game/Board";
 import { Confetti, optionLetter, ScoreStrip, StageTimer } from "@/components/game/Stage";
 import { playerById, ranking, useGame, useOnChange } from "@/lib/game";
 import { sfx } from "@/lib/sound";
-import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { DIFFICULTY_LABELS, DIFFICULTY_POINTS, type GameState } from "@shared/quiz/types";
 import { AnimatePresence, motion } from "framer-motion";
 import { Snowflake } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { useParams } from "wouter";
 
 export default function Tv() {
   const { id } = useParams<{ id: string }>();
   const game = useGame(id);
-  const cats = trpc.catalog.categories.useQuery(undefined, { staleTime: 5 * 60_000 });
-  const catName = (cid: number) => cats.data?.find(c => c.id === cid);
   const s = game.data;
 
   // Sonidos de escena.
   const sceneKey = s ? `${s.phase}-${s.round}-${s.current?.question.id ?? ""}-${s.current?.status ?? ""}-${s.current?.attempts.length ?? 0}-${s.tiebreak?.attempts.length ?? ""}` : "";
   useOnChange(sceneKey, (prev, next) => {
     if (!prev || !s) return;
-    if (s.phase === "drawing") sfx.whoosh();
+    if (s.phase === "board") sfx.whoosh();
     if (s.phase === "finished") sfx.win();
     if (s.phase === "tiebreak") sfx.steal();
     const status = s.current?.status;
@@ -54,9 +52,9 @@ export default function Tv() {
 
   return (
     <div className="flex min-h-screen flex-col overflow-hidden bg-transparent text-[#F5F1EA]">
-      <StageBackground image={s.phase === "finished" ? IMAGES.final : undefined} dim={s.phase === "finished" ? 0.55 : 0.7} />
+      <StageBackground image={s.phase === "finished" ? IMAGES.final : undefined} dim={s.phase === "finished" ? 0.55 : s.phase === "board" ? 0.82 : 0.7} />
       <TvHeader state={s} />
-      <main className="relative flex flex-1 items-center justify-center px-4 py-4 sm:px-10">
+      <main className={cn("relative flex flex-1 items-center justify-center py-3 sm:py-4", s.phase === "board" ? "px-2 sm:px-5" : "px-4 sm:px-10")}>
         <AnimatePresence mode="wait">
           <motion.div
             key={s.status === "finished" ? "finished" : s.phase === "question" ? `q-${s.current?.question.id}` : s.phase}
@@ -64,11 +62,10 @@ export default function Tv() {
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             exit={{ opacity: 0, y: -20, filter: "blur(8px)" }}
             transition={{ duration: 0.45 }}
-            className="w-full max-w-[100rem]"
+            className="w-full max-w-[110rem]"
           >
             {s.status === "lobby" && <LobbyScreen state={s} />}
-            {s.phase === "drawing" && s.status === "playing" && <CategoryReel ids={s.roundCategories} name={cid => catName(cid)?.name} />}
-            {s.phase === "select_category" && <SelectScreen state={s} name={cid => catName(cid)} />}
+            {s.phase === "board" && s.status === "playing" && <BoardScreen state={s} />}
             {s.phase === "question" && s.current && <QuestionScreen state={s} />}
             {s.phase === "round_end" && <StandingsScreen state={s} />}
             {s.phase === "tiebreak" && <TiebreakScreen state={s} />}
@@ -128,88 +125,32 @@ function LobbyScreen({ state }: { state: GameState }) {
   );
 }
 
-/** Animación del sorteo: ruleta de nombres y revelado de las cinco categorías. */
-function CategoryReel({ ids, name }: { ids: number[]; name: (id: number) => string | undefined }) {
-  const all = trpc.catalog.categories.useQuery(undefined, { staleTime: 5 * 60_000 }).data ?? [];
-  const pool = all.map(c => c.name);
-  const [tick, setTick] = useState(0);
-  const [revealed, setRevealed] = useState<number>(-1);
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current || ids.length === 0) return;
-    started.current = true;
-    const spin = window.setInterval(() => {
-      setTick(t => t + 1);
-      sfx.reel();
-    }, 90);
-    const timers = ids.map((_, i) => window.setTimeout(() => { setRevealed(i); sfx.click(); }, 2200 + i * 450));
-    const stop = window.setTimeout(() => window.clearInterval(spin), 2200 + ids.length * 450);
-    return () => {
-      window.clearInterval(spin);
-      window.clearTimeout(stop);
-      timers.forEach(t => window.clearTimeout(t));
-    };
-  }, [ids]);
-  const spinning = revealed < ids.length - 1;
-  const current = pool.length ? pool[tick % pool.length] : "…";
-  return (
-    <div className="flex flex-col items-center gap-8">
-      <div className="font-condensed text-xl uppercase tracking-[0.5em] text-white/60">Sorteo de categorías</div>
-      <div className="h-24 overflow-hidden font-display text-6xl uppercase text-[#FF2A47] [text-shadow:0_0_40px_rgba(255,31,61,0.9),0_0_8px_rgba(255,255,255,0.25)] sm:text-8xl">
-        <motion.div key={tick} initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className={cn(spinning ? "" : "opacity-0")}>
-          {current}
-        </motion.div>
-      </div>
-      <div className="flex flex-wrap justify-center gap-4">
-        {ids.map((id, i) => (
-          <AnimatePresence key={id}>
-            {i <= revealed && (
-              <motion.div
-                initial={{ rotateY: 90, opacity: 0, scale: 0.6 }}
-                animate={{ rotateY: 0, opacity: 1, scale: 1 }}
-                transition={{ type: "spring", stiffness: 260, damping: 18 }}
-                className="min-w-[10rem] rounded-lg border-2 border-[#E8B923] bg-gradient-to-b from-[#3a0a14] to-black px-6 py-5 text-center gold-glow"
-              >
-                <div className="font-condensed text-xs uppercase tracking-[0.3em] text-[#E8B923]">Categoría {i + 1}</div>
-                <div className="mt-1 font-display text-3xl uppercase">{name(id) ?? "…"}</div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function SelectScreen({ state, name }: { state: GameState; name: (id: number) => { name: string; color: string } | undefined }) {
+/** Pantalla principal del juego: tablero fijo 5×5 + indicador de turno. */
+function BoardScreen({ state }: { state: GameState }) {
   const turn = playerById(state, state.turnOrder[state.turnIndex % state.turnOrder.length]);
+  const left = playableCount(state);
+  const remaining = Math.min(turnsRemainingThisRound(state), left);
   return (
-    <div className="flex flex-col items-center gap-8">
-      <div className="text-center">
-        <div className="font-condensed text-lg uppercase tracking-[0.4em] text-white/50">Turno de</div>
-        <div className="font-display text-6xl uppercase text-[#FF1F3D] sm:text-7xl">{turn?.name}</div>
-        <div className="mt-2 font-condensed text-lg uppercase tracking-[0.3em] text-white/50">
-          {state.settings.categorySelection === "automatica" ? "El sistema está eligiendo la categoría…" : "Elige tu categoría"}
+    <div className="flex flex-col gap-3 sm:gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-3 px-1">
+        <div className="flex items-center gap-3 sm:gap-5">
+          <motion.div
+            animate={{ boxShadow: ["0 0 0px rgba(255,31,61,0.0)", "0 0 30px rgba(255,31,61,0.55)", "0 0 0px rgba(255,31,61,0.0)"] }}
+            transition={{ repeat: Infinity, duration: 1.6 }}
+            className="rounded-lg border-2 border-[#C8102E] bg-[#C8102E]/15 px-4 py-1.5 sm:px-6 sm:py-2"
+          >
+            <div className="font-condensed text-[10px] uppercase tracking-[0.4em] text-white/60 sm:text-sm">Turno de</div>
+            <div className="font-display text-3xl uppercase leading-none text-[#FF2A47] [text-shadow:0_0_24px_rgba(255,31,61,0.7)] sm:text-6xl">{turn?.name ?? "—"}</div>
+          </motion.div>
+          <div className="font-display text-2xl uppercase leading-none sm:text-5xl">
+            Tablero <span className="gold-text">Ronda {state.round}</span>
+          </div>
+        </div>
+        <div className="font-condensed text-sm uppercase tracking-[0.3em] text-white/55 sm:text-lg">
+          {left === 0 ? "Tablero agotado" : `${remaining} ${remaining === 1 ? "pregunta restante" : "preguntas restantes"} · ${left} casillas jugables`}
         </div>
       </div>
-      <div className="grid w-full max-w-6xl grid-cols-2 gap-3 sm:grid-cols-5 sm:gap-4">
-        {state.roundCategories.map((cid, i) => {
-          const c = name(cid);
-          return (
-            <motion.div
-              key={cid}
-              initial={{ opacity: 0, y: 40 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.1 }}
-              className="relative flex min-h-36 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/60 p-4 pt-8 text-center sm:min-h-48 sm:p-6 sm:pt-10"
-              style={{ boxShadow: `inset 0 -4px 0 ${c?.color ?? "#C8102E"}` }}
-            >
-              <div className="hazard-tape absolute left-0 top-0 h-1.5 w-full" />
-              <div className="font-display text-[clamp(1.6rem,3vw,3.2rem)] uppercase leading-[1.05]">{c?.name ?? "…"}</div>
-            </motion.div>
-          );
-        })}
-      </div>
+      <GameBoardView state={state} />
     </div>
   );
 }

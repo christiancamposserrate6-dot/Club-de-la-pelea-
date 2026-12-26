@@ -126,36 +126,20 @@ async function loadTiebreakIfNeeded(state: GameState): Promise<GameState> {
   return engine.loadTiebreakQuestion(state, q);
 }
 
-/** Si la selección de categorías es automática, elige y carga la pregunta. */
-async function autoSelectIfNeeded(state: GameState): Promise<GameState> {
-  if (state.phase !== "select_category" || state.settings.categorySelection !== "automatica" || state.current) {
-    return state;
-  }
-  const available = await repo.availableCategoryIds(state.usedQuestionIds, state.settings.includeDemo);
-  const remaining = state.roundCategories.filter(id => available.includes(id));
-  if (remaining.length === 0) {
-    return engine.redrawCategories(state, available);
-  }
-  const categoryId = engine.autoPickCategory({ ...state, roundCategories: remaining });
-  const q = await repo.pickQuestion({ categoryId, excludeIds: state.usedQuestionIds, includeDemo: state.settings.includeDemo });
-  if (!q) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "La categoría no tiene preguntas disponibles" });
-  return engine.selectCategory({ ...state, roundCategories: remaining }, categoryId, q);
+/** Categorías de las rondas anteriores de la partida (para rotarlas en el tablero). */
+function recentCategories(s: GameState): number[] {
+  return (s.board?.columns ?? []).map(c => c.categoryId);
 }
 
-async function loadForCategory(state: GameState, categoryId: number, difficulty?: QuestionSnapshot["difficulty"]) {
-  const q = await repo.pickQuestion({
-    categoryId,
-    excludeIds: state.usedQuestionIds,
-    includeDemo: state.settings.includeDemo,
-    difficulty,
-  });
-  if (!q) {
+async function buildBoardFor(s: GameState) {
+  const board = await repo.buildBoard(s.usedQuestionIds, s.settings.includeDemo, s.round, recentCategories(s));
+  if (board.cells.every(c => !c.question)) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: "No hay preguntas disponibles para esa categoría",
+      message: "No hay preguntas disponibles para el tablero. Importa preguntas en Administración o habilita las DEMO.",
     });
   }
-  return q;
+  return board;
 }
 
 /** Estado listo para mostrar: aplica tiempos vencidos y elecciones automáticas pendientes. */
@@ -164,15 +148,11 @@ export async function viewGame(id: string): Promise<GameState> {
   if (state.status !== "playing") return state;
   const now = Date.now();
   const timed = engine.applyTiebreakTimeout(engine.applyTimeout(state, now), now);
-  const needsAuto =
-    timed.phase === "select_category" && timed.settings.categorySelection === "automatica" && !timed.current;
   const needsTb = timed.phase === "tiebreak" && timed.tiebreak?.needsQuestion;
-  if (timed === state && !needsAuto && !needsTb) return state;
+  if (timed === state && !needsTb) return state;
   state = await mutate(id, async s => {
-    let next = engine.applyTiebreakTimeout(engine.applyTimeout(s, now), now);
-    next = await loadTiebreakIfNeeded(next);
-    next = await autoSelectIfNeeded(next);
-    return next;
+    const next = engine.applyTiebreakTimeout(engine.applyTimeout(s, now), now);
+    return loadTiebreakIfNeeded(next);
   });
   return state;
 }
@@ -190,40 +170,15 @@ export async function createGame(input: {
 
 export async function startGame(id: string) {
   return mutate(id, async s => {
-    const available = await repo.availableCategoryIds(s.usedQuestionIds, s.settings.includeDemo);
-    if (available.length === 0) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: "No hay preguntas cargadas. Importa preguntas en Administración o habilita las DEMO.",
-      });
-    }
-    const next = engine.startGame(s, available);
-    return autoSelectIfNeeded(next);
+    if (s.status !== "lobby") throw new TRPCError({ code: "BAD_REQUEST", message: "La partida ya fue iniciada" });
+    const board = await buildBoardFor({ ...s, round: 1 });
+    return engine.startGame(s, board);
   });
 }
 
-export async function finishDrawing(id: string) {
-  return mutate(id, async s => autoSelectIfNeeded(engine.finishDrawing(s)));
-}
-
-export async function redraw(id: string) {
-  return mutate(id, async s => {
-    const available = await repo.availableCategoryIds(s.usedQuestionIds, s.settings.includeDemo);
-    return engine.redrawCategories(s, available);
-  });
-}
-
-export async function selectCategory(id: string, categoryId: number, questionId?: number) {
-  return mutate(id, async s => {
-    let q: QuestionSnapshot | null = null;
-    if (questionId) {
-      q = await repo.getQuestionSnapshot(questionId);
-      if (!q || q.categoryId !== categoryId) throw new TRPCError({ code: "BAD_REQUEST", message: "Pregunta inválida para esa categoría" });
-    } else {
-      q = await loadForCategory(s, categoryId);
-    }
-    return engine.selectCategory(s, categoryId, q);
-  });
+/** El participante del turno abre una casilla del tablero. */
+export async function selectCell(id: string, cellId: string) {
+  return mutate(id, s => engine.selectCell(s, cellId));
 }
 
 export async function buzz(id: string, playerId: string) {
@@ -256,28 +211,20 @@ export async function bet(id: string, input: { playerId: string; amount: number 
 
 export async function next(id: string) {
   return mutate(id, async s => {
-    const available = await repo.availableCategoryIds(s.usedQuestionIds, s.settings.includeDemo);
-    const nextState = engine.continueAfterQuestion(s, available);
-    let out = await loadTiebreakIfNeeded(nextState);
-    out = await autoSelectIfNeeded(out);
-    return out;
+    const nextState = engine.continueAfterQuestion(s);
+    return loadTiebreakIfNeeded(nextState);
   });
 }
 
 export async function skip(id: string) {
-  return mutate(id, async s => {
-    const available = await repo.availableCategoryIds(s.usedQuestionIds, s.settings.includeDemo);
-    return autoSelectIfNeeded(engine.skipTurn(s, available));
-  });
+  return mutate(id, s => engine.skipTurn(s));
 }
 
 export async function roundAdvance(id: string) {
   return mutate(id, async s => {
-    const available = await repo.availableCategoryIds(s.usedQuestionIds, s.settings.includeDemo);
-    let out = engine.nextRound(s, available);
-    out = await loadTiebreakIfNeeded(out);
-    out = await autoSelectIfNeeded(out);
-    return out;
+    if (s.round >= s.settings.rounds) return engine.nextRound(s, { round: s.round + 1, columns: [], cells: [] });
+    const board = await buildBoardFor({ ...s, round: s.round + 1 });
+    return engine.nextRound(s, board);
   });
 }
 

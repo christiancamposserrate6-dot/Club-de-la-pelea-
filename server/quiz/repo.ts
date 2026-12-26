@@ -13,7 +13,8 @@ import {
 } from "../../drizzle/schema";
 import { BASE_CATEGORIES } from "../../shared/quiz/categories";
 import { nanoid } from "nanoid";
-import type { GameState, QuestionSnapshot, GameSummary } from "../../shared/quiz/types";
+import type { BoardCell, GameBoard, GameState, QuestionSnapshot, GameSummary } from "../../shared/quiz/types";
+import { BOARD_ROWS } from "../../shared/quiz/types";
 import { DEMO_QUESTIONS } from "./demoQuestions";
 import { getDb } from "../db";
 
@@ -47,26 +48,24 @@ async function doSeed() {
   if (missing.length > 0) {
     await d.insert(categories).values(missing).onDuplicateKeyUpdate({ set: { slug: sql`slug` } });
   }
-  // Preguntas DEMO: solo la primera vez que el banco está vacío.
-  const [{ total }] = await d.select({ total: sql<number>`count(*)` }).from(questions);
-  if (Number(total) === 0) {
-    const cats = await d.select().from(categories);
-    const bySlug = new Map(cats.map(c => [c.slug, c.id]));
-    const rows: InsertQuestion[] = DEMO_QUESTIONS.map(q => ({
-      uid: `demo-${q.slug}-${nanoid(8)}`,
-      categoryId: bySlug.get(q.slug)!,
-      difficulty: q.difficulty,
-      type: q.type,
-      prompt: q.prompt,
-      correctAnswer: q.correctAnswer,
-      options: q.options ?? null,
-      explanation: q.explanation ?? null,
-      source: q.source,
-      isDemo: true,
-      multiplier: 1,
-    })).filter(r => r.categoryId);
-    if (rows.length) await d.insert(questions).values(rows);
-  }
+  // Preguntas DEMO (marcadas isDemo): se insertan solo las que faltan por texto, nunca tocan el banco real.
+  const cats = await d.select().from(categories);
+  const bySlug = new Map(cats.map(c => [c.slug, c.id]));
+  const existingPrompts = new Set((await d.select({ p: questions.prompt }).from(questions)).map(r => r.p));
+  const rows: InsertQuestion[] = DEMO_QUESTIONS.filter(q => bySlug.has(q.slug) && !existingPrompts.has(q.prompt)).map(q => ({
+    uid: `demo-${q.slug}-${nanoid(8)}`,
+    categoryId: bySlug.get(q.slug)!,
+    difficulty: q.difficulty,
+    type: q.type,
+    prompt: q.prompt,
+    correctAnswer: q.correctAnswer,
+    options: q.options ?? null,
+    explanation: q.explanation ?? null,
+    source: q.source,
+    isDemo: true,
+    multiplier: 1,
+  }));
+  if (rows.length) await d.insert(questions).values(rows);
   // Configuración por defecto.
   await d.insert(appSettings).values({ key: "adminPin", value: "2001" }).onDuplicateKeyUpdate({ set: { key: sql`\`key\`` } });
 }
@@ -492,4 +491,81 @@ export async function getQuestionUsage(gameIds: string[]) {
   const d = await db();
   const rows = await d.select({ qid: gameLog.questionId }).from(gameLog).where(inArray(gameLog.gameId, gameIds));
   return new Set(rows.map(r => r.qid).filter((x): x is number => x !== null));
+}
+
+// ---------------------------------------------------------------------------
+// Tablero fijo 5×5
+// ---------------------------------------------------------------------------
+
+function shuffleInPlace<T>(arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Construye el tablero de una ronda: 5 categorías × 5 dificultades.
+ * Elige las categorías con más preguntas disponibles (las menos usadas últimamente tienen prioridad en el desempate)
+ * y asigna a cada casilla una pregunta real del banco de esa categoría y dificultad (nunca una pregunta ya usada).
+ * Una casilla queda con `question: null` si no hay preguntas de esa dificultad; el motor la deshabilita.
+ */
+export async function buildBoard(
+  usedIds: number[],
+  includeDemo: boolean,
+  round: number,
+  recentCategoryIds: number[] = [],
+): Promise<GameBoard> {
+  const d = await db();
+  const conds = [eq(questions.active, true), eq(categories.active, true)];
+  if (!includeDemo) conds.push(eq(questions.isDemo, false));
+  if (usedIds.length) conds.push(sql`${questions.id} not in (${sql.join(usedIds.map(id => sql`${id}`), sql`, `)})`);
+  const pool = await d
+    .select({ q: questions, c: categories })
+    .from(questions)
+    .innerJoin(categories, eq(categories.id, questions.categoryId))
+    .where(and(...conds));
+  if (!pool.length) return { round, columns: [], cells: [] };
+
+  // Agrupar por categoría y dificultad (preferir preguntas reales sobre DEMO si hay).
+  const byCat = new Map<number, { c: Category; byDiff: Map<string, Question[]>; total: number }>();
+  for (const { q, c } of pool) {
+    let entry = byCat.get(c.id);
+    if (!entry) {
+      entry = { c, byDiff: new Map(), total: 0 };
+      byCat.set(c.id, entry);
+    }
+    const list = entry.byDiff.get(q.difficulty) ?? [];
+    list.push(q);
+    entry.byDiff.set(q.difficulty, list);
+    entry.total += 1;
+  }
+  const recent = new Set(recentCategoryIds);
+  const ranked = [...byCat.values()].sort((a, b) => {
+    const ra = recent.has(a.c.id) ? 1 : 0;
+    const rb = recent.has(b.c.id) ? 1 : 0;
+    return ra - rb || b.total - a.total || a.c.id - b.c.id;
+  });
+  const chosen = shuffleInPlace(ranked.slice(0, 5)).sort((a, b) => a.c.sortOrder - b.c.sortOrder || a.c.id - b.c.id);
+
+  const cells: BoardCell[] = [];
+  for (const entry of chosen) {
+    for (const diff of BOARD_ROWS) {
+      const list = entry.byDiff.get(diff) ?? [];
+      const real = list.filter(q => !q.isDemo);
+      const from = real.length ? real : list;
+      const q = from.length ? from[Math.floor(Math.random() * from.length)] : null;
+      cells.push({
+        id: `${entry.c.id}-${diff}`,
+        categoryId: entry.c.id,
+        difficulty: diff,
+        question: q ? toSnapshot(q, entry.c) : null,
+        used: false,
+        usedBy: null,
+        openedAt: null,
+      });
+    }
+  }
+  return { round, columns: chosen.map(e => ({ categoryId: e.c.id, name: e.c.name, color: e.c.color })), cells };
 }

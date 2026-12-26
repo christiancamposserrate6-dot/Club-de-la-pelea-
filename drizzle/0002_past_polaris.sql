@@ -1,0 +1,1 @@
+ALTER TABLE `questions` MODIFY COLUMN `difficulty` enum('facil','media','dificil','muy_dificil','experto') NOT NULL;

@@ -30,6 +30,12 @@ const DIFF_MAP: Record<string, Difficulty> = {
   dificil: "dificil",
   "difícil": "dificil",
   hard: "dificil",
+  "muy dificil": "muy_dificil",
+  "muy_difícil": "muy_dificil",
+  "muy difícil": "muy_dificil",
+  muy_dificil: "muy_dificil",
+  "muy-dificil": "muy_dificil",
+  very_hard: "muy_dificil",
   experto: "experto",
   expert: "experto",
 };
@@ -133,7 +139,7 @@ function buildFromRecord(rec: Record<string, string>, row: number, res: ParseRes
     return;
   }
   if (!diff) {
-    res.errors.push({ row, message: `Dificultad inválida: «${rec.difficulty ?? ""}» (usa facil, media, dificil o experto)` });
+    res.errors.push({ row, message: `Dificultad inválida: «${rec.difficulty ?? ""}» (usa facil, media, dificil, muy_dificil o experto)` });
     return;
   }
   if (type === "multiple" && options.length < 2) {

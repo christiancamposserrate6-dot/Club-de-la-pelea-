@@ -3,8 +3,12 @@
 // No accede a base de datos ni a red: el servidor carga las preguntas y las pasa aquí.
 import { nanoid } from "nanoid";
 import {
+  DIFFICULTY_LABELS,
   DIFFICULTY_POINTS,
   WILDCARD_IDS,
+  type BoardCell,
+  type Difficulty,
+  type GameBoard,
   WILDCARD_INFO,
   type CurrentQuestion,
   type GameEvent,
@@ -26,7 +30,6 @@ export class EngineError extends Error {
 }
 
 const MAX_EVENTS = 40;
-const CATEGORIES_PER_DRAW = 5;
 export const PARTICIPANTS_MIN = 2;
 export const PARTICIPANTS_MAX = 10;
 
@@ -140,10 +143,9 @@ export function createGame(input: {
     turnCounter: 0,
     turnsThisRound: 0,
     usedQuestionIds: [],
-    usedCategoriesThisRound: [],
-    roundCategories: [],
+    board: null,
     roundLightning: false,
-    phase: "drawing",
+    phase: "board",
     current: null,
     tiebreak: null,
     winnerIds: [],
@@ -161,80 +163,69 @@ function zeroUses(): Record<WildcardId, number> {
 }
 
 // ---------------------------------------------------------------------------
-// Sorteo de categorías
+// Tablero fijo 5×5
 // ---------------------------------------------------------------------------
 
-function drawCategories(state: GameState, availableCategoryIds: number[]): number[] {
-  const pool = availableCategoryIds.filter(
-    id => !state.usedCategoriesThisRound.includes(id) && !state.roundCategories.includes(id),
-  );
-  return shuffle(pool).slice(0, CATEGORIES_PER_DRAW);
+export function boardCellId(categoryId: number, difficulty: Difficulty) {
+  return `${categoryId}-${difficulty}`;
 }
 
-function enterDrawing(state: GameState, availableCategoryIds: number[], keepRemaining: boolean) {
-  const drawn = drawCategories(state, availableCategoryIds);
-  state.roundCategories = keepRemaining ? [...state.roundCategories, ...drawn] : drawn;
-  if (state.roundCategories.length === 0) {
-    fail("NO_CATEGORIES", "No hay categorías con preguntas disponibles para sortear");
-  }
-  state.phase = "drawing";
-  state.current = null;
-  pushEvent(state, "round", `Ronda ${state.round}: se sortean ${drawn.length} categorías.`);
+/** Casillas del tablero que tienen pregunta y todavía no se han usado. */
+export function playableCells(state: GameState): BoardCell[] {
+  return (state.board?.cells ?? []).filter(c => c.question && !c.used);
 }
 
-/** Inicia la partida y sortea las categorías de la primera ronda. */
-export function startGame(state: GameState, availableCategoryIds: number[]): GameState {
+export function findCell(board: GameBoard | null, cellId: string): BoardCell | undefined {
+  return board?.cells.find(c => c.id === cellId);
+}
+
+/** Turnos máximos de la ronda: turnos por participante × número de participantes. */
+function maxTurnsThisRound(s: GameState) {
+  const per = Math.max(1, s.settings.turnsPerPlayer || 5);
+  return per * s.turnOrder.length;
+}
+
+function enterBoard(s: GameState, board: GameBoard) {
+  const playable = board.cells.filter(c => c.question && !c.used);
+  if (playable.length === 0) fail("NO_CATEGORIES", "No hay preguntas disponibles para construir el tablero");
+  s.board = { round: s.round, columns: board.columns, cells: board.cells.map(c => ({ ...c, used: false, usedBy: null, openedAt: null })) };
+  s.phase = "board";
+  s.current = null;
+  pushEvent(s, "round", `Ronda ${s.round}: tablero abierto con ${playable.length} casillas en ${board.columns.length} categorías.`);
+}
+
+/** Inicia la partida con el tablero de la primera ronda (construido por el servidor). */
+export function startGame(state: GameState, board: GameBoard): GameState {
   if (state.status !== "lobby") fail("INVALID_PHASE", "La partida ya fue iniciada");
   const s = clone(state);
   s.status = "playing";
   s.round = 1;
   s.turnIndex = 0;
   s.turnsThisRound = 0;
-  s.usedCategoriesThisRound = [];
   s.roundLightning = false;
-  enterDrawing(s, availableCategoryIds, false);
+  enterBoard(s, board);
   return touch(s);
 }
 
-/** Termina la animación de sorteo: pasa a elegir categoría. */
-export function finishDrawing(state: GameState): GameState {
-  if (state.phase !== "drawing") fail("INVALID_PHASE", "Ahora no se está sorteando");
+/** El participante del turno abre una casilla disponible. */
+export function selectCell(state: GameState, cellId: string): GameState {
+  if (state.phase !== "board" || !state.board) fail("INVALID_PHASE", "Ahora no toca elegir casilla");
+  const cell = findCell(state.board, cellId);
+  if (!cell) fail("BAD_CELL", "Esa casilla no existe en el tablero");
+  if (cell.used) fail("CELL_USED", "Esa casilla ya fue jugada");
+  if (!cell.question) fail("EMPTY_CELL", "Esa casilla no tiene pregunta disponible");
+  if (state.usedQuestionIds.includes(cell.question.id)) fail("QUESTION_USED", "Esa pregunta ya se usó en la partida");
   const s = clone(state);
-  s.phase = "select_category";
-  return touch(s);
-}
-
-/** Vuelve a sortear las categorías de la ronda (mientras se está sorteando o eligiendo). */
-export function redrawCategories(state: GameState, availableCategoryIds: number[]): GameState {
-  if (state.phase !== "drawing" && state.phase !== "select_category") {
-    fail("INVALID_PHASE", "Solo se puede volver a sortear antes de elegir categoría");
-  }
-  if (state.current) fail("INVALID_PHASE", "Ya hay una pregunta en curso");
-  const s = clone(state);
-  enterDrawing(s, availableCategoryIds, false);
-  return touch(s);
-}
-
-/** En selección automática: categoría elegida al azar entre las cinco. */
-export function autoPickCategory(state: GameState): number {
-  if (state.phase !== "select_category") fail("INVALID_PHASE", "No toca elegir categoría");
-  const options = state.roundCategories.filter(id => !state.usedCategoriesThisRound.includes(id));
-  if (options.length === 0) fail("NO_CATEGORIES", "No quedan categorías en esta ronda");
-  return options[Math.floor(Math.random() * options.length)];
-}
-
-/** Carga la pregunta elegida y comienza a responder. */
-export function selectCategory(state: GameState, categoryId: number, question: QuestionSnapshot): GameState {
-  if (state.phase !== "select_category") fail("INVALID_PHASE", "No toca elegir categoría");
-  if (!state.roundCategories.includes(categoryId)) fail("CATEGORY_NOT_DRAWN", "Esa categoría no está en el sorteo");
-  if (state.usedQuestionIds.includes(question.id)) fail("QUESTION_USED", "Esa pregunta ya se usó en la partida");
-  const s = clone(state);
-  s.roundCategories = s.roundCategories.filter(id => id !== categoryId);
-  s.usedCategoriesThisRound = [...s.usedCategoriesThisRound, categoryId];
+  const c = findCell(s.board, cellId)!;
+  const question = c.question!;
+  c.used = true;
+  c.usedBy = turnPlayerId(s);
+  c.openedAt = Date.now();
   s.usedQuestionIds = [...s.usedQuestionIds, question.id];
   const owner = turnPlayerId(s);
   const turnos = s.settings.answerMode === "turnos";
   s.current = {
+    cellId,
     question,
     status: turnos ? "answering" : "buzz",
     answeringPlayerId: turnos ? owner : null,
@@ -258,9 +249,27 @@ export function selectCategory(state: GameState, categoryId: number, question: Q
   pushEvent(
     s,
     "info",
-    `${chooser?.name ?? "—"} elige ${question.categoryName} (${DIFFICULTY_POINTS[question.difficulty]} pts).`,
+    `${chooser?.name ?? "—"} abre ${question.categoryName} · ${DIFFICULTY_LABELS[question.difficulty]} (${DIFFICULTY_POINTS[question.difficulty]} pts).`,
   );
   return touch(s);
+}
+
+/** ¿Debe cerrarse la ronda? Tablero sin casillas jugables o turnos por participante agotados. */
+export function roundIsOver(s: GameState): boolean {
+  return s.turnsThisRound >= maxTurnsThisRound(s) || playableCells(s).length === 0;
+}
+
+/** Pasa al siguiente participante; cierra la ronda si corresponde. */
+function advanceTurn(s: GameState) {
+  s.turnCounter += 1;
+  s.turnIndex = (s.turnIndex + 1) % s.turnOrder.length;
+  s.turnsThisRound += 1;
+  if (roundIsOver(s)) {
+    s.phase = "round_end";
+    pushEvent(s, "round", `Fin de la ronda ${s.round}.`);
+  } else {
+    s.phase = "board";
+  }
 }
 
 function requireQuestionPhase(state: GameState): GameState {
@@ -432,48 +441,25 @@ export function applyTimeout(state: GameState, now = Date.now()): GameState {
   return touch(s);
 }
 
-/** Avanza al siguiente turno/ronda tras una pregunta resuelta. */
-export function continueAfterQuestion(state: GameState, availableCategoryIds: number[]): GameState {
+/** Vuelve al tablero tras una pregunta resuelta y pasa al siguiente turno. */
+export function continueAfterQuestion(state: GameState): GameState {
   const c = state.current;
   if (state.phase !== "question" || !c || c.status !== "resolved") {
     fail("INVALID_PHASE", "La pregunta actual no está resuelta");
   }
   const s = clone(state);
-  s.turnCounter += 1;
-  s.turnIndex = (s.turnIndex + 1) % s.turnOrder.length;
-  s.turnsThisRound += 1;
   s.current = null;
-
-  if (s.turnsThisRound >= s.turnOrder.length) {
-    s.phase = "round_end";
-    pushEvent(s, "round", `Fin de la ronda ${s.round}.`);
-    return touch(s);
-  }
-  const remaining = s.roundCategories.filter(id => availableCategoryIds.includes(id));
-  if (remaining.length === 0) {
-    s.roundCategories = [];
-    enterDrawing(s, availableCategoryIds, false);
-  } else {
-    s.roundCategories = remaining;
-    s.phase = "select_category";
-  }
+  advanceTurn(s);
   return touch(s);
 }
 
 /** Salta el turno actual (p. ej. participante ausente). */
-export function skipTurn(state: GameState, availableCategoryIds: number[]): GameState {
-  if (state.phase !== "select_category") fail("INVALID_PHASE", "Solo se puede saltar un turno antes de la pregunta");
+export function skipTurn(state: GameState): GameState {
+  if (state.phase !== "board") fail("INVALID_PHASE", "Solo se puede saltar un turno antes de abrir una casilla");
   const s = clone(state);
   const skipped = turnPlayer(s);
-  s.turnCounter += 1;
-  s.turnIndex = (s.turnIndex + 1) % s.turnOrder.length;
-  s.turnsThisRound += 1;
   if (skipped) pushEvent(s, "info", `Se salta el turno de ${skipped.name}.`);
-  if (s.turnsThisRound >= s.turnOrder.length) {
-    s.phase = "round_end";
-  } else if (s.roundCategories.length === 0) {
-    enterDrawing(s, availableCategoryIds, false);
-  }
+  advanceTurn(s);
   return touch(s);
 }
 
@@ -528,6 +514,8 @@ export function useWildcard(
       if (s.usedQuestionIds.includes(input.newQuestion.id)) fail("QUESTION_USED", "Esa pregunta ya se usó");
       consumeWildcard(p, "cambiar");
       s.usedQuestionIds = [...s.usedQuestionIds, input.newQuestion.id];
+      const cell = findCell(s.board, c.cellId);
+      if (cell) cell.question = input.newQuestion;
       c.question = input.newQuestion;
       c.changedCount += 1;
       c.eliminatedOptions = [];
@@ -601,17 +589,15 @@ export function placeBet(state: GameState, input: { playerId: string; amount: nu
 // ---------------------------------------------------------------------------
 
 /** Pasa a la siguiente ronda o a la gran final. */
-export function nextRound(state: GameState, availableCategoryIds: number[]): GameState {
+export function nextRound(state: GameState, board: GameBoard): GameState {
   if (state.phase !== "round_end") fail("INVALID_PHASE", "La ronda no ha terminado");
   const s = clone(state);
   if (s.round >= s.settings.rounds) return touch(beginFinale(s));
   s.round += 1;
   s.turnsThisRound = 0;
-  s.usedCategoriesThisRound = [];
-  s.roundCategories = [];
   s.roundLightning = s.settings.lightningLastRound && s.round === s.settings.rounds;
   if (s.roundLightning) pushEvent(s, "round", "¡RONDA RELÁMPAGO! Menos tiempo, puntos dobles.");
-  enterDrawing(s, availableCategoryIds, false);
+  enterBoard(s, board);
   return touch(s);
 }
 
@@ -650,6 +636,7 @@ export function loadTiebreakQuestion(state: GameState, question: QuestionSnapsho
   const p = findPlayer(s, t.candidates[t.currentIdx]);
   s.usedQuestionIds = [...s.usedQuestionIds, question.id];
   s.current = {
+    cellId: "tiebreak",
     question,
     status: "answering",
     answeringPlayerId: p.id,

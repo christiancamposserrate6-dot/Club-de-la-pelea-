@@ -49,7 +49,7 @@ export const questions = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     uid: varchar("uid", { length: 40 }).notNull().unique(),
     categoryId: int("categoryId").notNull(),
-    difficulty: mysqlEnum("difficulty", ["facil", "media", "dificil", "experto"]).notNull(),
+    difficulty: mysqlEnum("difficulty", ["facil", "media", "dificil", "muy_dificil", "experto"]).notNull(),
     type: mysqlEnum("type", ["multiple", "verdadero_falso", "abierta", "visual"]).notNull(),
     prompt: text("prompt").notNull(),
     correctAnswer: text("correctAnswer").notNull(),

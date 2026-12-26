@@ -252,15 +252,14 @@ export default function Setup() {
             </div>
           </Section>
 
-          <Section title="Selección de categorías">
-            <Segmented
-              value={settings.categorySelection}
-              onChange={v => upd("categorySelection", v)}
-              options={[
-                { value: "jugadores", label: "Libre", sub: "Cada turno elige entre las cinco" },
-                { value: "automatica", label: "Automática", sub: "El sistema elige al azar" },
-              ]}
-            />
+          <Section title="Tablero y turnos">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-condensed uppercase text-white/70">Turnos por participante en cada ronda</span>
+              <Stepper value={settings.turnsPerPlayer ?? 5} min={1} max={20} onChange={v => upd("turnsPerPlayer", v)} />
+            </div>
+            <p className="text-xs text-white/45">
+              Cada ronda abre un tablero de 5 categorías × 5 niveles (100 a 500 pts). El turno puede abrir cualquier casilla; la ronda termina al completar los turnos o agotar el tablero.
+            </p>
             <div className="mt-4">
               <div className="mb-2 font-condensed text-sm uppercase text-white/70">Modo de respuesta</div>
               <Segmented

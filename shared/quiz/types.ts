@@ -1,14 +1,18 @@
 // Tipos del dominio de EL CLUB DE LA PELEA. Compartidos por cliente y servidor.
 
-export type Difficulty = "facil" | "media" | "dificil" | "experto";
+export type Difficulty = "facil" | "media" | "dificil" | "muy_dificil" | "experto";
 export type QuestionType = "multiple" | "verdadero_falso" | "abierta" | "visual";
 
-export const DIFFICULTIES: Difficulty[] = ["facil", "media", "dificil", "experto"];
+export const DIFFICULTIES: Difficulty[] = ["facil", "media", "dificil", "muy_dificil", "experto"];
+
+/** Orden de filas del tablero (de arriba hacia abajo: menos a más puntos). */
+export const BOARD_ROWS: Difficulty[] = ["facil", "media", "dificil", "muy_dificil", "experto"];
 
 export const DIFFICULTY_POINTS: Record<Difficulty, number> = {
   facil: 100,
   media: 200,
   dificil: 300,
+  muy_dificil: 400,
   experto: 500,
 };
 
@@ -16,6 +20,7 @@ export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
   facil: "Fácil",
   media: "Media",
   dificil: "Difícil",
+  muy_dificil: "Muy difícil",
   experto: "Experto",
 };
 
@@ -66,7 +71,6 @@ export const WILDCARD_INFO: Record<
 };
 
 export type Mode = "individual" | "equipos";
-export type CategorySelection = "jugadores" | "automatica";
 export type AnswerMode = "pulsadores" | "turnos";
 export type StealPoints = "completos" | "mitad";
 
@@ -81,7 +85,8 @@ export interface GameSettings {
   rounds: number;
   timeSeconds: number;
   buzzSeconds: number;
-  categorySelection: CategorySelection;
+  /** Turnos de cada participante en cada ronda (el tablero puede agotarse antes). */
+  turnsPerPlayer: number;
   answerMode: AnswerMode;
   wildcards: WildcardSettings;
   bets: { enabled: boolean };
@@ -104,7 +109,7 @@ export function defaultSettings(overrides: Partial<GameSettings> = {}): GameSett
     rounds: 5,
     timeSeconds: 30,
     buzzSeconds: 15,
-    categorySelection: "jugadores",
+    turnsPerPlayer: 5,
     answerMode: "pulsadores",
     wildcards: { enabled: true, uses: { ...DEFAULT_WILDCARD_USES }, freezeQuestions: 2 },
     bets: { enabled: true },
@@ -171,6 +176,7 @@ export interface QuestionAttempt {
 export type CurrentStatus = "buzz" | "answering" | "steal_buzz" | "steal_answering" | "resolved";
 
 export interface CurrentQuestion {
+  cellId: string;
   question: QuestionSnapshot;
   status: CurrentStatus;
   answeringPlayerId: string | null;
@@ -190,7 +196,7 @@ export interface CurrentQuestion {
   timeoutReason: "nadie" | null;
 }
 
-export type Phase = "drawing" | "select_category" | "question" | "round_end" | "tiebreak" | "finished";
+export type Phase = "board" | "question" | "round_end" | "tiebreak" | "finished";
 
 export interface GameEvent {
   id: string;
@@ -209,6 +215,29 @@ export interface TiebreakState {
   needsQuestion: boolean;
 }
 
+export interface BoardColumn {
+  categoryId: number;
+  name: string;
+  color: string;
+}
+
+/** Una casilla del tablero fijo. `question` es null si el banco no tiene preguntas de esa dificultad. */
+export interface BoardCell {
+  id: string;
+  categoryId: number;
+  difficulty: Difficulty;
+  question: QuestionSnapshot | null;
+  used: boolean;
+  usedBy: string | null;
+  openedAt: number | null;
+}
+
+export interface GameBoard {
+  round: number;
+  columns: BoardColumn[];
+  cells: BoardCell[];
+}
+
 export interface GameState {
   id: string;
   code: string;
@@ -222,8 +251,7 @@ export interface GameState {
   turnCounter: number;
   turnsThisRound: number;
   usedQuestionIds: number[];
-  usedCategoriesThisRound: number[];
-  roundCategories: number[];
+  board: GameBoard | null;
   roundLightning: boolean;
   phase: Phase;
   current: CurrentQuestion | null;

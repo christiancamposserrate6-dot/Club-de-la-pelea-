@@ -74,8 +74,8 @@ export default function Settings() {
             <Row label="Modalidad">
               {choice(s.mode, [{ v: "individual", l: "Individual" }, { v: "equipos", l: "Equipos" }], v => upd("mode", v))}
             </Row>
-            <Row label="Selección de categorías">
-              {choice(s.categorySelection, [{ v: "jugadores", l: "Libre" }, { v: "automatica", l: "Automática" }], v => upd("categorySelection", v))}
+            <Row label="Turnos por participante (ronda)">
+              <input type="number" min={1} max={20} value={s.turnsPerPlayer ?? 5} onChange={e => upd("turnsPerPlayer", num(e.target.value, 1, 20, 5))} className="w-20 rounded border border-white/15 bg-black/60 px-2 py-1 text-right" />
             </Row>
             <Row label="Modo de respuesta">
               {choice(s.answerMode, [{ v: "pulsadores", l: "Pulsadores" }, { v: "turnos", l: "Por turnos" }], v => upd("answerMode", v))}

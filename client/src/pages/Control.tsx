@@ -7,7 +7,8 @@ import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { DIFFICULTY_LABELS, DIFFICULTY_POINTS, WILDCARD_INFO, type GameState, type Player, type WildcardId } from "@shared/quiz/types";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronDown, HelpCircle, MonitorPlay, RotateCcw, SkipForward, Snowflake, Trophy, X } from "lucide-react";
+import { Check, ChevronDown, MonitorPlay, SkipForward, Snowflake, Trophy, X } from "lucide-react";
+import { GameBoardView, playableCount, turnsRemainingThisRound } from "@/components/game/Board";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useLocation, useParams } from "wouter";
@@ -23,9 +24,7 @@ export default function Control() {
   const refresh = () => utils.game.get.invalidate({ id });
 
   const start = trpc.game.start.useMutation();
-  const finishDrawing = trpc.game.finishDrawing.useMutation();
-  const redraw = trpc.game.redraw.useMutation();
-  const selectCategory = trpc.game.selectCategory.useMutation();
+  const selectCell = trpc.game.selectCell.useMutation();
   const buzz = trpc.game.buzz.useMutation();
   const answer = trpc.game.answer.useMutation();
   const wildcard = trpc.game.wildcard.useMutation();
@@ -101,32 +100,13 @@ export default function Control() {
         </div>
       )}
 
-      {s.phase === "drawing" && s.status === "playing" && (
-        <div className="flex flex-col gap-4">
-          <div className="card-stage rounded-lg p-5 text-center">
-            <div className="font-condensed text-sm uppercase tracking-[0.3em] text-white/50">Ronda {s.round} de {s.settings.rounds}</div>
-            <div className="mt-2 font-display text-3xl">Sorteo de categorías</div>
-            <p className="mt-2 text-sm text-white/50">La pantalla de TV muestra la animación del sorteo.</p>
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              {s.roundCategories.map(c => (
-                <RoundCategoryChip key={c} id={c} />
-              ))}
-            </div>
-          </div>
-          <button onClick={() => act(finishDrawing.mutateAsync({ id }))} className="btn-pelea rounded-lg py-6 text-3xl">
-            ¡Al tablero!
-          </button>
-          <button onClick={() => act(redraw.mutateAsync({ id }))} className="btn-ghost-stage flex items-center justify-center gap-2 rounded-lg py-3">
-            <RotateCcw className="h-4 w-4" /> Volver a sortear
-          </button>
-        </div>
-      )}
-
-      {s.phase === "select_category" && !s.current && (
-        <SelectCategoryPanel
+      {s.phase === "board" && s.status === "playing" && (
+        <BoardPanel
           state={s}
-          onPick={(categoryId, questionId) => act(selectCategory.mutateAsync({ id, categoryId, questionId }))}
-          onRedraw={() => act(redraw.mutateAsync({ id }))}
+          onSelect={cellId => {
+            sfx.click();
+            act(selectCell.mutateAsync({ id, cellId }));
+          }}
           onSkip={() => act(skip.mutateAsync({ id }))}
         />
       )}
@@ -197,107 +177,28 @@ function ControlFrame({ id, state, children }: { id: string; state?: GameState; 
           <MonitorPlay className="h-4 w-4" /> TV
         </a>
       </header>
-      <main className="relative mx-auto max-w-xl px-3 pb-32 pt-3">{children}</main>
+      <main className={cn("relative mx-auto px-3 pb-32 pt-3", state?.phase === "board" ? "max-w-5xl" : "max-w-xl")}>{children}</main>
     </div>
   );
 }
 
-function RoundCategoryChip({ id }: { id: number }) {
-  const cats = trpc.catalog.categories.useQuery(undefined, { staleTime: 60_000 });
-  const c = cats.data?.find(x => x.id === id);
-  return (
-    <span className="rounded-full border border-white/15 px-3 py-1 font-condensed text-sm uppercase" style={{ borderColor: c?.color }}>
-      {c?.name ?? `#${id}`}
-    </span>
-  );
-}
-
-function SelectCategoryPanel({
-  state,
-  onPick,
-  onRedraw,
-  onSkip,
-}: {
-  state: GameState;
-  onPick: (categoryId: number, questionId?: number) => void;
-  onRedraw: () => void;
-  onSkip: () => void;
-}) {
-  const cats = trpc.catalog.categories.useQuery(undefined, { staleTime: 30_000 });
+function BoardPanel({ state, onSelect, onSkip }: { state: GameState; onSelect: (cellId: string) => void; onSkip: () => void }) {
   const turn = currentTurn(state);
-  const auto = state.settings.categorySelection === "automatica";
+  const left = playableCount(state);
+  const remaining = Math.min(turnsRemainingThisRound(state), left);
   return (
     <div className="flex flex-col gap-3">
       <div className="card-stage rounded-lg p-4">
         <div className="font-condensed text-xs uppercase tracking-[0.3em] text-white/45">Turno de</div>
         <div className="font-display text-4xl uppercase text-[#FF1F3D]">{turn?.name ?? "—"}</div>
-        {auto && <div className="mt-1 text-xs text-white/50">Selección automática activada: el sistema elige la categoría.</div>}
-      </div>
-      <div className="grid grid-cols-1 gap-2">
-        {state.roundCategories.map(cid => {
-          const c = cats.data?.find(x => x.id === cid);
-          return (
-            <div key={cid} className="overflow-hidden rounded-md border border-white/10 bg-black/50">
-              <button
-                onClick={() => {
-                  sfx.click();
-                  onPick(cid);
-                }}
-                className="flex w-full items-center gap-3 px-4 py-4 text-left transition hover:bg-white/5"
-              >
-                <span className="h-10 w-1.5 rounded-full" style={{ background: c?.color ?? "#C8102E" }} />
-                <span className="flex-1 font-display text-2xl uppercase">{c?.name ?? `Categoría ${cid}`}</span>
-                {c && c.total === 0 && <span className="text-xs text-[#FF8C00]">sin preguntas</span>}
-              </button>
-              <ManualPicker categoryId={cid} onPick={qid => onPick(cid, qid)} />
-            </div>
-          );
-        })}
-      </div>
-      <div className="mt-1 flex gap-2">
-        <button onClick={onRedraw} className="btn-ghost-stage flex flex-1 items-center justify-center gap-2 rounded py-3 text-sm">
-          <RotateCcw className="h-4 w-4" /> Volver a sortear
-        </button>
-        <button onClick={onSkip} className="btn-ghost-stage flex flex-1 items-center justify-center gap-2 rounded py-3 text-sm">
-          <SkipForward className="h-4 w-4" /> Saltar turno
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Selección manual de pregunta dentro de una categoría (el moderador elige). */
-function ManualPicker({ categoryId, onPick }: { categoryId: number; onPick: (questionId: number) => void }) {
-  const [open, setOpen] = useState(false);
-  const list = trpc.catalog.list.useQuery(
-    { categoryId, page: 1, pageSize: 100, demo: "all" },
-    { enabled: open },
-  );
-  return (
-    <div className="border-t border-white/5">
-      <button onClick={() => setOpen(v => !v)} className="flex w-full items-center gap-2 px-4 py-2 text-xs uppercase tracking-widest text-white/45 hover:text-white">
-        <HelpCircle className="h-3.5 w-3.5" /> {open ? "Ocultar preguntas" : "Elegir pregunta manualmente"}
-      </button>
-      {open && (
-        <div className="max-h-72 overflow-y-auto px-2 pb-2 scrollbar-thin">
-          {list.isLoading && <div className="p-3 text-sm text-white/40">Cargando…</div>}
-          {list.data?.rows.length === 0 && <div className="p-3 text-sm text-white/40">No hay preguntas en esta categoría.</div>}
-          {list.data?.rows.map(q => (
-            <button
-              key={q.id}
-              onClick={() => {
-                sfx.click();
-                onPick(q.id);
-              }}
-              className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-white/5"
-            >
-              <span className="mr-2 font-condensed text-xs uppercase text-[#E8B923]">{DIFFICULTY_LABELS[q.difficulty]} · {DIFFICULTY_POINTS[q.difficulty]}</span>
-              {q.isDemo && <span className="mr-2 rounded bg-white/10 px-1 text-[10px] uppercase text-white/60">demo</span>}
-              <span className="text-white/85">{q.prompt}</span>
-            </button>
-          ))}
+        <div className="mt-1 text-xs text-white/50">
+          {left === 0 ? "El tablero se agotó: la ronda se cerrará al avanzar." : `Toca una casilla para abrir su pregunta · ${remaining} ${remaining === 1 ? "pregunta" : "preguntas"} en esta ronda`}
         </div>
-      )}
+      </div>
+      <GameBoardView state={state} onSelect={onSelect} />
+      <button onClick={onSkip} className="btn-ghost-stage flex items-center justify-center gap-2 rounded py-3 text-sm">
+        <SkipForward className="h-4 w-4" /> Saltar turno
+      </button>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
 import type { GameSettings, WildcardId } from "../shared/quiz/types";
-import { WILDCARD_IDS } from "../shared/quiz/types";
+import { DIFFICULTIES, WILDCARD_IDS } from "../shared/quiz/types";
 import { parseImport } from "../shared/quiz/import";
 import * as repo from "./quiz/repo";
 import * as games from "./quiz/gameService";
@@ -17,7 +17,7 @@ const settingsSchema = z.object({
   rounds: z.number().int().min(1).max(20),
   timeSeconds: z.number().int().min(5).max(180),
   buzzSeconds: z.number().int().min(3).max(120),
-  categorySelection: z.enum(["jugadores", "automatica"]),
+  turnsPerPlayer: z.number().int().min(1).max(20).default(5),
   answerMode: z.enum(["pulsadores", "turnos"]),
   wildcards: z.object({
     enabled: z.boolean(),
@@ -34,7 +34,7 @@ const settingsSchema = z.object({
   includeDemo: z.boolean(),
 });
 
-const difficulty = z.enum(["facil", "media", "dificil", "experto"]);
+const difficulty = z.enum(DIFFICULTIES);
 const qtype = z.enum(["multiple", "verdadero_falso", "abierta", "visual"]);
 
 const pinSchema = z.object({ pin: z.string().min(1).max(64) });
@@ -115,11 +115,9 @@ export const appRouter = router({
     availableCategories: publicProcedure.input(gameId).query(({ input }) => wrap(() => games.availableForGame(input.id))),
 
     start: publicProcedure.input(gameId).mutation(({ input }) => wrap(() => games.startGame(input.id))),
-    finishDrawing: publicProcedure.input(gameId).mutation(({ input }) => wrap(() => games.finishDrawing(input.id))),
-    redraw: publicProcedure.input(gameId).mutation(({ input }) => wrap(() => games.redraw(input.id))),
-    selectCategory: publicProcedure
-      .input(z.object({ id: z.string(), categoryId: z.number().int(), questionId: z.number().int().optional() }))
-      .mutation(({ input }) => wrap(() => games.selectCategory(input.id, input.categoryId, input.questionId))),
+    selectCell: publicProcedure
+      .input(z.object({ id: z.string(), cellId: z.string().min(3).max(64) }))
+      .mutation(({ input }) => wrap(() => games.selectCell(input.id, input.cellId))),
     buzz: publicProcedure.input(z.object({ id: z.string(), playerId: z.string() })).mutation(({ input }) => wrap(() => games.buzz(input.id, input.playerId))),
     answer: publicProcedure
       .input(z.object({ id: z.string(), correct: z.boolean(), chosenOption: z.number().int().nullable() }))
