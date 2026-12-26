@@ -1,0 +1,1 @@
+{"routes":[{"path":"/","title":"Inicio"},{"path":"/nueva","title":"Nueva partida"},{"path":"/control/:id","title":"Vista de control"},{"path":"/tv/:id","title":"Vista de TV"},{"path":"/estadisticas","title":"Estadísticas"},{"path":"/configuracion","title":"Configuración"},{"path":"/admin","title":"Administración de preguntas"}]}
