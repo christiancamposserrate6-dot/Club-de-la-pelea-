@@ -90,8 +90,14 @@ async function main() {
   }
   // La categoría Bolivia solo admite contexto Bolivia.
   for (const q of kept) if (q.category === "bolivia") q.context = "bolivia";
-  // Tope de 12 por casilla (categoría × dificultad), priorizando contexto: en celdas mixtas
-  // se respeta la proporción original de la celda.
+  // Tope de 12 por casilla respetando las cuotas de contexto de tasks.json (600 Bolivia / 900 internacional).
+  const tasksFile = process.env.BANK_TASKS ?? "/home/ubuntu/bank_build/tasks.json";
+  const quotas = new Map<string, number>();
+  if (fs.existsSync(tasksFile)) {
+    for (const t of JSON.parse(fs.readFileSync(tasksFile, "utf8")) as { slug: string; difficulty: string; bolivia: number }[]) {
+      quotas.set(t.slug + "-" + t.difficulty, t.bolivia);
+    }
+  }
   const CAP = 12;
   const byCell = new Map<string, Q[]>();
   for (const q of kept) {
@@ -100,12 +106,13 @@ async function main() {
   }
   const final: Q[] = [];
   let capped = 0;
-  for (const [, cell] of [...byCell.entries()].sort()) {
+  for (const [k, cell] of [...byCell.entries()].sort()) {
     if (cell.length <= CAP) { final.push(...cell); continue; }
     const bol = cell.filter(q => q.context === "bolivia");
     const intl = cell.filter(q => q.context === "internacional");
-    const targetBol = Math.round((bol.length / cell.length) * CAP);
-    final.push(...bol.slice(0, targetBol), ...intl.slice(0, CAP - Math.min(targetBol, bol.length)));
+    const quota = quotas.has(k) ? quotas.get(k)! : Math.round((bol.length / cell.length) * CAP);
+    const nb = Math.min(bol.length, quota, CAP);
+    final.push(...bol.slice(0, nb), ...intl.slice(0, CAP - nb));
     capped += cell.length - CAP;
   }
   // Barajar opciones de forma determinista (por pregunta).
@@ -137,7 +144,7 @@ async function main() {
   const rows = final.map(q => {
     const hash = crypto.createHash("sha1").update(q.category + "|" + q.prompt).digest("hex").slice(0, 10);
     return {
-      uid: `banco-${q.category}-${q.difficulty}-${hash}`,
+      uid: `b-${hash}-${crypto.createHash("sha1").update(q.prompt).digest("hex").slice(0, 8)}`,
       categoryId: catId.get(q.category)!,
       difficulty: q.difficulty,
       type: q.type,
@@ -155,7 +162,7 @@ async function main() {
   for (let i = 0; i < rows.length; i += PACKAGE) {
     pkg++;
     const batch = rows.slice(i, i + PACKAGE);
-    const values = batch.map(r => [r.uid, r.categoryId, r.difficulty, r.type, r.prompt, r.correctAnswer, r.options, r.explanation, r.source, r.context, r.reviewStatus, r.reviewNotes]);
+    const values = batch.map(r => [r.uid, r.categoryId, r.difficulty, r.type, r.prompt, r.correctAnswer, r.options, r.explanation, r.source, r.context, r.reviewStatus, r.reviewNotes, false, true, 1]);
     const [res]: any = await conn.query(
       `insert into questions (uid, categoryId, difficulty, type, prompt, correctAnswer, options, explanation, source, context, reviewStatus, reviewNotes, isDemo, active, multiplier)
        values ? on duplicate key update prompt=values(prompt), correctAnswer=values(correctAnswer), options=values(options), explanation=values(explanation),
