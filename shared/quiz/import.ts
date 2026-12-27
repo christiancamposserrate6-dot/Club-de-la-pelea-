@@ -13,7 +13,18 @@ export interface ParsedQuestion {
   source: string | null;
   imageUrl: string | null;
   multiplier: number;
+  context: "bolivia" | "internacional" | null;
 }
+
+const CONTEXT_MAP: Record<string, "bolivia" | "internacional"> = {
+  bolivia: "bolivia",
+  bo: "bolivia",
+  nacional: "bolivia",
+  internacional: "internacional",
+  int: "internacional",
+  mundo: "internacional",
+  world: "internacional",
+};
 
 export interface ParseResult {
   questions: ParsedQuestion[];
@@ -116,6 +127,10 @@ const HEADER_ALIASES: Record<string, string> = {
   imagen: "imageUrl",
   image: "imageUrl",
   imageurl: "imageUrl",
+  contexto: "context",
+  context: "context",
+  ambito: "context",
+  "ámbito": "context",
 };
 
 function buildFromRecord(rec: Record<string, string>, row: number, res: ParseResult) {
@@ -154,6 +169,13 @@ function buildFromRecord(rec: Record<string, string>, row: number, res: ParseRes
     res.errors.push({ row, message: "Verdadero/falso debe responder «Verdadero» o «Falso»" });
     return;
   }
+  const rawCtx = (rec.context ?? "").trim().toLocaleLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  let context: "bolivia" | "internacional" | null = rawCtx ? CONTEXT_MAP[rawCtx] ?? null : null;
+  if (rawCtx && !context) {
+    res.errors.push({ row, message: `Contexto inválido: «${rec.context}» (usa Bolivia o Internacional)` });
+    return;
+  }
+  if (!context) context = "bolivia" === slugifyCategory(catName) ? "bolivia" : null;
   const mult = Math.max(1, Math.min(10, parseInt(rec.multiplier ?? "1", 10) || 1));
   res.questions.push({
     categorySlug: slugifyCategory(catName),
@@ -167,6 +189,7 @@ function buildFromRecord(rec: Record<string, string>, row: number, res: ParseRes
     source: rec.source?.trim() || null,
     imageUrl: rec.imageUrl?.trim() || null,
     multiplier: mult,
+    context,
   });
 }
 

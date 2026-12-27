@@ -5,7 +5,7 @@ El banco se carga desde **Administración de preguntas → Importar CSV/JSON**. 
 ## Columnas CSV
 
 ```csv
-categoria,dificultad,enunciado,respuesta,opciones,explicacion,fuente,tipo,multiplicador
+categoria,dificultad,contexto,enunciado,respuesta,opciones,explicacion,fuente,tipo,multiplicador
 Fútbol,facil,¿Cuántos jugadores tiene cada equipo en cancha?,11,9|10|11|12,,Reglas IFAB,multiple,1
 Historia,media,La Muralla China fue construida por una sola dinastía.,Falso,,,,verdadero_falso,1
 Bolivia,experto,¿En qué año se fundó la ciudad de Potosí?,1545,,Fundada por los españoles en 1545,Wikipedia,abierta,1
@@ -18,6 +18,7 @@ Bolivia,experto,¿En qué año se fundó la ciudad de Potosí?,1545,,Fundada por
 | opciones | Separadas con `|`. Obligatorias en `multiple`; la respuesta debe ser una de ellas. |
 | tipo | `multiple`, `verdadero_falso`, `abierta`, `visual` (requiere `imagen`) |
 | multiplicador | 1–10 (2+ convierte la pregunta en pregunta especial) |
+| contexto | Opcional. `Bolivia` o `Internacional` (vacío = sin contexto). En la categoría «Bolivia» se infiere `Bolivia`. |
 | fuente | Fuente de verificación (obligatoria en paquetes reales por política editorial) |
 
 ## JSON

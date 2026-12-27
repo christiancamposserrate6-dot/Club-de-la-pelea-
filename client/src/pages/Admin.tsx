@@ -1,14 +1,14 @@
 import { PageHeader, PageShell, PinGate } from "@/components/game/PageShell";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
-import { DIFFICULTY_LABELS, DIFFICULTIES, QUESTION_TYPE_LABELS, type Difficulty, type QuestionType } from "@shared/quiz/types";
+import { DIFFICULTY_LABELS, DIFFICULTY_POINTS, DIFFICULTIES, QUESTION_TYPE_LABELS, type Difficulty, type QuestionType } from "@shared/quiz/types";
 import { Copy, FileUp, Pencil, Plus, Search, Shield, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 const PIN_KEY = "cdlp.adminPin";
 
-type Tab = "preguntas" | "categorias" | "importar" | "duplicados" | "seguridad";
+type Tab = "resumen" | "preguntas" | "categorias" | "revision" | "importar" | "duplicados" | "seguridad";
 
 type Draft = {
   id?: number;
@@ -75,10 +75,12 @@ export default function Admin() {
 }
 
 function AdminPanel({ pin, onLogout }: { pin: string; onLogout: () => void }) {
-  const [tab, setTab] = useState<Tab>("preguntas");
+  const [tab, setTab] = useState<Tab>("resumen");
   const totals = trpc.catalog.totals.useQuery();
   const tabs: { id: Tab; label: string }[] = [
+    { id: "resumen", label: "Resumen" },
     { id: "preguntas", label: "Preguntas" },
+    { id: "revision", label: "Revisión" },
     { id: "categorias", label: "Categorías" },
     { id: "importar", label: "Importar CSV/JSON" },
     { id: "duplicados", label: "Duplicados" },
@@ -111,7 +113,9 @@ function AdminPanel({ pin, onLogout }: { pin: string; onLogout: () => void }) {
           ))}
         </div>
         <div className="card-stage rounded-b-lg rounded-tr-lg p-4">
+          {tab === "resumen" && <SummaryTab pin={pin} />}
           {tab === "preguntas" && <QuestionsTab pin={pin} />}
+          {tab === "revision" && <ReviewTab pin={pin} />}
           {tab === "categorias" && <CategoriesTab pin={pin} />}
           {tab === "importar" && <ImportTab pin={pin} />}
           {tab === "duplicados" && <DuplicatesTab pin={pin} />}
@@ -119,6 +123,105 @@ function AdminPanel({ pin, onLogout }: { pin: string; onLogout: () => void }) {
         </div>
       </div>
     </PageShell>
+  );
+}
+
+function SummaryTab({ pin }: { pin: string }) {
+  const cats = trpc.catalog.categories.useQuery();
+  const sum = trpc.catalog.summary.useQuery();
+  const dup = trpc.admin.duplicates.useQuery({ pin });
+  const cell = "px-2 py-1.5 text-right tabular-nums";
+  const rows = cats.data ?? [];
+  const t = rows.reduce(
+    (a, c) => ({ total: a.total + c.real, facil: a.facil + c.facil, media: a.media + c.media, dificil: a.dificil + c.dificil, muy_dificil: a.muy_dificil + c.muy_dificil, experto: a.experto + c.experto, bolivia: a.bolivia + c.bolivia, internacional: a.internacional + c.internacional }),
+    { total: 0, facil: 0, media: 0, dificil: 0, muy_dificil: 0, experto: 0, bolivia: 0, internacional: 0 },
+  );
+  const s = sum.data;
+  const Card = ({ label, value, sub, tone }: { label: string; value: string | number; sub?: string; tone?: string }) => (
+    <div className="rounded-lg border border-white/10 bg-black/40 p-3">
+      <div className="font-condensed text-xs uppercase tracking-widest text-white/50">{label}</div>
+      <div className={cn("font-display text-3xl", tone ?? "text-[#F6D77A]")}>{value}</div>
+      {sub && <div className="text-xs text-white/40">{sub}</div>}
+    </div>
+  );
+  const pct = (n?: number) => (s && s.total ? `${Math.round((n ?? 0) / s.total * 100)} %` : undefined);
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Card label="Total real (no DEMO)" value={s ? s.total.toLocaleString("es-BO") : "…"} sub="activas en la base de datos" />
+        <Card label="Bolivianas" value={s ? s.bolivia.toLocaleString("es-BO") : "…"} sub={pct(s?.bolivia)} />
+        <Card label="Internacionales" value={s ? s.internacional.toLocaleString("es-BO") : "…"} sub={pct(s?.internacional)} />
+        <Card label="Duplicados detectados" value={dup.data ? dup.data.length : "…"} sub="mismo enunciado normalizado" tone={dup.data?.length ? "text-[#FF8C00]" : undefined} />
+      </div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        {DIFFICULTIES.map(d => (
+          <Card key={d} label={DIFFICULTY_LABELS[d]} value={s?.porDificultad[d]?.toLocaleString("es-BO") ?? "…"} sub={`${DIFFICULTY_POINTS[d]} pts`} />
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Card label="Pendientes de revisión" value={s?.pendientes ?? "…"} sub="preguntas sin verificar" tone={s?.pendientes ? "text-[#FF8C00]" : undefined} />
+        <Card label="Observadas" value={s?.observadas ?? "…"} sub="marcadas para revisión editorial" tone={s?.observadas ? "text-[#FF8C00]" : undefined} />
+      </div>
+      <div className="overflow-x-auto scrollbar-thin">
+        <table className="w-full min-w-[52rem] text-sm">
+          <thead className="text-left font-condensed uppercase tracking-wide text-white/50">
+            <tr className="border-b border-white/10">
+              <th className="px-2 py-1.5">Categoría</th>
+              {DIFFICULTIES.map(d => <th key={d} className="px-2 py-1.5 text-right">{DIFFICULTY_LABELS[d]}</th>)}
+              <th className="px-2 py-1.5 text-right">Bolivia</th>
+              <th className="px-2 py-1.5 text-right">Intern.</th>
+              <th className="px-2 py-1.5 text-right">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(c => (
+              <tr key={c.id} className="border-b border-white/5">
+                <td className="px-2 py-1.5">
+                  <span className="mr-2 inline-block h-2.5 w-2.5 rounded-full" style={{ background: c.color }} />
+                  {c.name}
+                  {!c.active && <span className="ml-1 text-xs text-white/40">(inactiva)</span>}
+                </td>
+                {DIFFICULTIES.map(d => <td key={d} className={cn(cell, c[d] < 12 && "text-[#FF8C00]")}>{c[d]}</td>)}
+                <td className={cell}>{c.bolivia}</td>
+                <td className={cell}>{c.internacional}</td>
+                <td className={cn(cell, "font-semibold text-[#F6D77A]")}>{c.real}</td>
+              </tr>
+            ))}
+            <tr className="font-semibold">
+              <td className="px-2 py-1.5">Total</td>
+              {DIFFICULTIES.map(d => <td key={d} className={cell}>{t[d]}</td>)}
+              <td className={cell}>{t.bolivia}</td>
+              <td className={cell}>{t.internacional}</td>
+              <td className={cn(cell, "text-[#F6D77A]")}>{t.total}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-white/40">En naranja: menos de 12 preguntas en ese nivel. Se cuentan solo preguntas activas.</p>
+    </div>
+  );
+}
+
+function ReviewTab({ pin }: { pin: string }) {
+  const q = trpc.catalog.reviewQueue.useQuery({ pin });
+  if (q.isLoading) return <div className="p-4 text-white/50">Cargando…</div>;
+  if (q.error) return <div className="p-4 text-[#FF8C00]">{q.error.message}</div>;
+  if (!q.data?.length) return <p className="p-2 text-sm text-white/50">No hay preguntas pendientes de revisión ni observadas.</p>;
+  return (
+    <div className="flex flex-col gap-2">
+      {q.data.map(r => (
+        <div key={r.id} className="rounded border border-white/10 bg-black/40 p-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-white/50">
+            <span className={cn("rounded px-1.5 py-0.5 uppercase", r.reviewStatus === "observada" ? "bg-[#FF8C00]/20 text-[#FF8C00]" : "bg-white/10")}>{r.reviewStatus}</span>
+            <span>{r.category}</span>·<span>{DIFFICULTY_LABELS[r.difficulty]}</span>·<span>{r.context ?? "sin contexto"}</span>
+            {r.isDemo && <span>· DEMO</span>}
+          </div>
+          <div className="mt-1 font-semibold">{r.prompt}</div>
+          <div className="text-white/70">Respuesta: {r.correctAnswer}</div>
+          {r.reviewNotes && <div className="mt-1 text-xs text-white/50">Nota: {r.reviewNotes}</div>}
+        </div>
+      ))}
+    </div>
   );
 }
 

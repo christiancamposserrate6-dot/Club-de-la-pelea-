@@ -141,6 +141,13 @@ export const appRouter = router({
       return repo.bankStats();
     })),
     totals: publicProcedure.query(() => wrap(() => repo.questionTotals())),
+    summary: publicProcedure.query(() => wrap(() => repo.bankSummary())),
+    reviewQueue: publicProcedure.input(pinSchema).query(({ input }) =>
+      wrap(async () => {
+        if (!(await repo.checkAdminPin(input.pin))) throw new TRPCError({ code: "UNAUTHORIZED", message: "PIN incorrecto" });
+        return repo.reviewQueue();
+      }),
+    ),
     list: publicProcedure
       .input(
         z.object({
@@ -272,6 +279,7 @@ export const appRouter = router({
             source: q.source,
             imageUrl: q.imageUrl,
             multiplier: q.multiplier,
+            context: q.context,
             isDemo: false,
           }));
         const imported = await repo.insertQuestions(rows);

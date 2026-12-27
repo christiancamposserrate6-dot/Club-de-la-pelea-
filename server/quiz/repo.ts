@@ -326,7 +326,12 @@ export async function bankStats() {
       facil: sql<number>`sum(case when ${questions.difficulty} = 'facil' then 1 else 0 end)`,
       media: sql<number>`sum(case when ${questions.difficulty} = 'media' then 1 else 0 end)`,
       dificil: sql<number>`sum(case when ${questions.difficulty} = 'dificil' then 1 else 0 end)`,
+      muy_dificil: sql<number>`sum(case when ${questions.difficulty} = 'muy_dificil' then 1 else 0 end)`,
       experto: sql<number>`sum(case when ${questions.difficulty} = 'experto' then 1 else 0 end)`,
+      bolivia: sql<number>`sum(case when ${questions.context} = 'bolivia' then 1 else 0 end)`,
+      internacional: sql<number>`sum(case when ${questions.context} = 'internacional' then 1 else 0 end)`,
+      pendientes: sql<number>`sum(case when ${questions.reviewStatus} = 'pendiente' then 1 else 0 end)`,
+      observadas: sql<number>`sum(case when ${questions.reviewStatus} = 'observada' then 1 else 0 end)`,
     })
     .from(questions)
     .where(eq(questions.active, true))
@@ -334,19 +339,89 @@ export async function bankStats() {
   const map = new Map(perCat.map(r => [r.categoryId, r]));
   return cats.map(c => {
     const r = map.get(c.id);
+    const n = (k?: number) => Number(k ?? 0);
     return {
       id: c.id,
       name: c.name,
       color: c.color,
       active: c.active,
-      total: Number(r?.total ?? 0),
-      real: Number(r?.real ?? 0),
-      facil: Number(r?.facil ?? 0),
-      media: Number(r?.media ?? 0),
-      dificil: Number(r?.dificil ?? 0),
-      experto: Number(r?.experto ?? 0),
+      total: n(r?.total),
+      real: n(r?.real),
+      facil: n(r?.facil),
+      media: n(r?.media),
+      dificil: n(r?.dificil),
+      muy_dificil: n(r?.muy_dificil),
+      experto: n(r?.experto),
+      bolivia: n(r?.bolivia),
+      internacional: n(r?.internacional),
+      pendientes: n(r?.pendientes),
+      observadas: n(r?.observadas),
     };
   });
+}
+
+/** Resumen global del banco (lo que se ve en Administración → Resumen). */
+export async function bankSummary() {
+  const d = await db();
+  const one = async (cond?: ReturnType<typeof sql>) => {
+    const q = d.select({ n: sql<number>`count(*)` }).from(questions).where(and(eq(questions.active, true), eq(questions.isDemo, false), ...(cond ? [cond] : [])));
+    const [r] = await q;
+    return Number(r?.n ?? 0);
+  };
+  const [byDiff, byContext, pendientes, observadas, demo] = await Promise.all([
+    d
+      .select({ difficulty: questions.difficulty, n: sql<number>`count(*)` })
+      .from(questions)
+      .where(and(eq(questions.active, true), eq(questions.isDemo, false)))
+      .groupBy(questions.difficulty),
+    d
+      .select({ context: questions.context, n: sql<number>`count(*)` })
+      .from(questions)
+      .where(and(eq(questions.active, true), eq(questions.isDemo, false)))
+      .groupBy(questions.context),
+    one(sql`${questions.reviewStatus} = 'pendiente'`),
+    one(sql`${questions.reviewStatus} = 'observada'`),
+    d.select({ n: sql<number>`count(*)` }).from(questions).where(and(eq(questions.active, true), eq(questions.isDemo, true))).then(r => Number(r[0]?.n ?? 0)),
+  ]);
+  const diff = Object.fromEntries(byDiff.map(r => [r.difficulty, Number(r.n)])) as Record<string, number>;
+  const ctx = Object.fromEntries(byContext.map(r => [r.context ?? "sin_contexto", Number(r.n)])) as Record<string, number>;
+  const total = Object.values(diff).reduce((a, b) => a + b, 0);
+  return {
+    total,
+    porDificultad: diff,
+    bolivia: ctx.bolivia ?? 0,
+    internacional: ctx.internacional ?? 0,
+    sinContexto: ctx.sin_contexto ?? 0,
+    pendientes,
+    observadas,
+    demoActivas: demo,
+  };
+}
+
+/** Preguntas pendientes de revisión u observadas (para la cola de revisión del admin). */
+export async function reviewQueue(limit = 200) {
+  const d = await db();
+  const cats = await catsById();
+  const rows = await d
+    .select()
+    .from(questions)
+    .where(and(eq(questions.active, true), inArray(questions.reviewStatus, ["pendiente", "observada"])))
+    .orderBy(asc(questions.reviewStatus), asc(questions.id))
+    .limit(limit);
+  return rows.map(q => ({
+    id: q.id,
+    category: cats.get(q.categoryId)?.name ?? "—",
+    categoryId: q.categoryId,
+    difficulty: q.difficulty,
+    context: q.context,
+    reviewStatus: q.reviewStatus,
+    reviewNotes: q.reviewNotes,
+    prompt: q.prompt,
+    correctAnswer: q.correctAnswer,
+    options: Array.isArray(q.options) ? q.options : [],
+    source: q.source,
+    isDemo: q.isDemo,
+  }));
 }
 
 export async function questionTotals() {
@@ -356,9 +431,17 @@ export async function questionTotals() {
       total: sql<number>`count(*)`,
       real: sql<number>`sum(case when ${questions.isDemo} then 0 else 1 end)`,
       demo: sql<number>`sum(case when ${questions.isDemo} then 1 else 0 end)`,
+      bolivia: sql<number>`sum(case when ${questions.context} = 'bolivia' then 1 else 0 end)`,
+      internacional: sql<number>`sum(case when ${questions.context} = 'internacional' then 1 else 0 end)`,
     })
     .from(questions);
-  return { total: Number(r?.total ?? 0), real: Number(r?.real ?? 0), demo: Number(r?.demo ?? 0) };
+  return {
+    total: Number(r?.total ?? 0),
+    real: Number(r?.real ?? 0),
+    demo: Number(r?.demo ?? 0),
+    bolivia: Number(r?.bolivia ?? 0),
+    internacional: Number(r?.internacional ?? 0),
+  };
 }
 
 // ---------------------------------------------------------------------------

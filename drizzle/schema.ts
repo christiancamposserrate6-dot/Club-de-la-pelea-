@@ -57,6 +57,11 @@ export const questions = mysqlTable(
     explanation: text("explanation"),
     source: varchar("source", { length: 512 }),
     imageUrl: varchar("imageUrl", { length: 1024 }),
+    /** Contexto del contenido: Bolivia o internacional. */
+    context: mysqlEnum("context", ["bolivia", "internacional"]),
+    /** Estado de verificación editorial. */
+    reviewStatus: mysqlEnum("reviewStatus", ["pendiente", "verificada", "observada"]).notNull().default("pendiente"),
+    reviewNotes: varchar("reviewNotes", { length: 512 }),
     multiplier: int("multiplier").notNull().default(1),
     isDemo: boolean("isDemo").notNull().default(false),
     active: boolean("active").notNull().default(true),
