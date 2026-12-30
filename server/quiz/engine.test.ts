@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as e from "../../shared/quiz/engine";
+import { chooseAutomaticCategoryIds } from "../../shared/quiz/categorySelection";
 import { defaultSettings, type GameSettings, type QuestionSnapshot } from "../../shared/quiz/types";
 
 let qid = 1000;
@@ -77,6 +78,19 @@ function open(s: S, question?: QuestionSnapshot, cellId?: string) {
 const next = (s: S) => e.continueAfterQuestion(s);
 
 describe("tablero fijo 5×5", () => {
+  it("valida cinco categorías manuales por cada ronda y rechaza configuraciones incompletas", () => {
+    expect(() => e.validateCategorySettings(defaultSettings({ categoryMode: "manual", rounds: 2, roundCategories: [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]] }))).not.toThrow();
+    expect(() => e.validateCategorySettings(defaultSettings({ categoryMode: "manual", rounds: 2, roundCategories: [[1, 2, 3, 4, 5]] }))).toThrow(/ronda 2/);
+  });
+
+  it("sortea cinco categorías distintas y agota las nuevas antes de reutilizar", () => {
+    const first = chooseAutomaticCategoryIds([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [], () => 0.2);
+    expect(first).toHaveLength(5);
+    expect(new Set(first).size).toBe(5);
+    const second = chooseAutomaticCategoryIds([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [first], () => 0.7);
+    expect(second.some(id => !first.includes(id))).toBe(true);
+  });
+
   it("construye 25 casillas (5 categorías × 5 dificultades) y empieza con el primer turno", () => {
     const s = setup();
     expect(s.phase).toBe("board");

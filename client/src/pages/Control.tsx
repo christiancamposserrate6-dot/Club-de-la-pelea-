@@ -93,6 +93,9 @@ export default function Control() {
             <p className="mt-1 text-xs text-white/40">
               {s.settings.rounds} rondas · {s.settings.timeSeconds}s para responder · {s.settings.answerMode === "turnos" ? "por turnos" : "pulsadores"}
             </p>
+            <p className="mt-2 text-xs uppercase tracking-wider text-[#E8B923]/80">
+              {s.settings.categoryMode === "manual" ? "Categorías elegidas por ronda" : "Sorteo automático de categorías"} · tablero 5×5
+            </p>
           </div>
           <button onClick={() => act(start.mutateAsync({ id }))} className="btn-pelea rounded-lg py-6 text-3xl">
             Iniciar partida

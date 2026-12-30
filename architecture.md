@@ -20,7 +20,13 @@
 - `app_settings`: clave/valor (PIN de administración, valores por defecto de configuración).
 
 ## Flujo de partida
-lobby → (start) drawing → select_category → question (buzz/answering/robo) → resolved → siguiente turno → … → round_end → siguiente ronda → finale → finished (con desempate si hay empate).
+lobby → (start) materialización/sorteo de cinco categorías → tablero 5×5 → question (buzz/answering/robo) → resolved → siguiente turno → … → round_end → siguiente ronda → finale → finished (con desempate si hay empate).
+
+### Categorías y selección de preguntas
+- `GameSettings.categoryMode` es `manual` o `automatic`; en manual `roundCategories` guarda cinco IDs por ronda.
+- `GameState.categoryHistory` registra las cinco categorías efectivamente materializadas en cada ronda, incluyendo sorteos automáticos, para mantener la rotación aun después de recargar.
+- El servidor elige cada pregunta por la pareja exacta `categoryId + difficulty`, excluye `usedQuestionIds` y prioriza preguntas reales sobre DEMO. Solo si se agota una combinación se permite reutilización controlada, sin duplicar otra casilla del tablero.
+- La TV recibe el mismo estado que el control y muestra una animación local sincronizada al cambio de ronda sobre categorías ya persistidas; no depende de datos inventados ni de una fase efímera.
 
 ## Diseño visual
 Estilos candidatos:

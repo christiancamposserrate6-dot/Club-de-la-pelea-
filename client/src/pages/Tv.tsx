@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { DIFFICULTY_LABELS, DIFFICULTY_POINTS, type GameState } from "@shared/quiz/types";
 import { AnimatePresence, motion } from "framer-motion";
 import { Snowflake } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "wouter";
 
 export default function Tv() {
@@ -51,10 +51,10 @@ export default function Tv() {
     );
 
   return (
-    <div className="flex min-h-screen flex-col overflow-hidden bg-transparent text-[#F5F1EA]">
+    <div className="flex min-h-[100svh] flex-col overflow-hidden bg-transparent text-[#F5F1EA]">
       <StageBackground image={s.phase === "finished" ? IMAGES.final : undefined} dim={s.phase === "finished" ? 0.55 : s.phase === "board" ? 0.82 : 0.7} />
       <TvHeader state={s} />
-      <main className={cn("relative flex flex-1 items-center justify-center py-3 sm:py-4", s.phase === "board" ? "px-2 sm:px-5" : "px-4 sm:px-10")}>
+      <main className={cn("relative flex min-h-0 flex-1 items-center justify-center py-2 sm:py-3", s.phase === "board" ? "px-2 sm:px-5" : "px-4 sm:px-10")}>
         <AnimatePresence mode="wait">
           <motion.div
             key={s.status === "finished" ? "finished" : s.phase === "question" ? `q-${s.current?.question.id}` : s.phase}
@@ -62,7 +62,7 @@ export default function Tv() {
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             exit={{ opacity: 0, y: -20, filter: "blur(8px)" }}
             transition={{ duration: 0.45 }}
-            className="w-full max-w-[110rem]"
+            className="w-full max-w-[116rem]"
           >
             {s.status === "lobby" && <LobbyScreen state={s} />}
             {s.phase === "board" && s.status === "playing" && <BoardScreen state={s} />}
@@ -74,7 +74,7 @@ export default function Tv() {
         </AnimatePresence>
       </main>
       {s.status === "playing" && (
-        <footer className="relative border-t border-white/5 bg-black/70 px-3 py-2 backdrop-blur sm:px-6 sm:py-3">
+        <footer className="relative shrink-0 border-t border-white/10 bg-black/80 px-3 py-2 backdrop-blur sm:px-6 sm:py-2.5">
           <ScoreStrip state={s} big />
         </footer>
       )}
@@ -127,30 +127,56 @@ function LobbyScreen({ state }: { state: GameState }) {
 
 /** Pantalla principal del juego: tablero fijo 5×5 + indicador de turno. */
 function BoardScreen({ state }: { state: GameState }) {
+  const [showDraw, setShowDraw] = useState(true);
+  useEffect(() => {
+    setShowDraw(true);
+    const timer = window.setTimeout(() => setShowDraw(false), 1900);
+    return () => window.clearTimeout(timer);
+  }, [state.round]);
   const turn = playerById(state, state.turnOrder[state.turnIndex % state.turnOrder.length]);
   const left = playableCount(state);
   const remaining = Math.min(turnsRemainingThisRound(state), left);
   return (
-    <div className="flex flex-col gap-3 sm:gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-3 px-1">
+    <div className="relative flex w-full flex-col gap-2 sm:gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-2 px-1 sm:gap-3">
         <div className="flex items-center gap-3 sm:gap-5">
           <motion.div
             animate={{ boxShadow: ["0 0 0px rgba(255,31,61,0.0)", "0 0 30px rgba(255,31,61,0.55)", "0 0 0px rgba(255,31,61,0.0)"] }}
             transition={{ repeat: Infinity, duration: 1.6 }}
-            className="rounded-lg border-2 border-[#C8102E] bg-[#C8102E]/15 px-4 py-1.5 sm:px-6 sm:py-2"
+            className="rounded-lg border-2 border-[#C8102E] bg-[#C8102E]/20 px-3 py-1.5 sm:px-5 sm:py-2"
           >
-            <div className="font-condensed text-[10px] uppercase tracking-[0.4em] text-white/60 sm:text-sm">Turno de</div>
-            <div className="font-display text-3xl uppercase leading-none text-[#FF2A47] [text-shadow:0_0_24px_rgba(255,31,61,0.7)] sm:text-6xl">{turn?.name ?? "—"}</div>
+            <div className="font-condensed text-[9px] uppercase tracking-[0.4em] text-white/65 sm:text-xs">Turno de</div>
+            <div className="font-display text-2xl uppercase leading-none text-[#FF2A47] [text-shadow:0_0_24px_rgba(255,31,61,0.7)] sm:text-5xl lg:text-6xl">{turn?.name ?? "—"}</div>
           </motion.div>
-          <div className="font-display text-2xl uppercase leading-none sm:text-5xl">
+          <div className="font-display text-xl uppercase leading-none sm:text-4xl lg:text-5xl">
             Tablero <span className="gold-text">Ronda {state.round}</span>
           </div>
         </div>
-        <div className="font-condensed text-sm uppercase tracking-[0.3em] text-white/55 sm:text-lg">
+        <div className="font-condensed text-[10px] uppercase tracking-[0.22em] text-white/65 sm:text-sm lg:text-base">
           {left === 0 ? "Tablero agotado" : `${remaining} ${remaining === 1 ? "pregunta restante" : "preguntas restantes"} · ${left} casillas jugables`}
         </div>
       </div>
-      <GameBoardView state={state} />
+      <GameBoardView state={state} className="tv-board flex-1" />
+      <AnimatePresence>
+        {showDraw && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.92, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 1.04, y: -12 }}
+            transition={{ duration: 0.45 }}
+            className="pointer-events-none absolute inset-x-3 top-1/2 z-20 -translate-y-1/2 rounded-2xl border border-[#E8B923]/50 bg-[#090506]/90 p-5 text-center shadow-[0_0_80px_rgba(200,16,46,0.48)] backdrop-blur-md sm:inset-x-16 sm:p-7"
+          >
+            <div className="font-condensed text-xs uppercase tracking-[0.45em] text-[#E8B923]">{state.settings.categoryMode === "automatic" ? "Sorteo automático" : "Categorías elegidas"}</div>
+            <div className="mt-1 font-display text-4xl uppercase text-white sm:text-6xl">Ronda {state.round}</div>
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              {(state.categoryHistory?.[state.round - 1] ?? state.board?.columns.map(c => c.categoryId) ?? []).map((id, i) => {
+                const column = state.board?.columns.find(c => c.categoryId === id);
+                return <motion.span key={id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.18 + i * 0.1 }} className="rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 font-condensed text-sm font-semibold uppercase" style={{ borderColor: `${column?.color ?? "#E8B923"}88` }}>{column?.name ?? "Categoría"}</motion.span>;
+              })}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -164,7 +190,7 @@ function QuestionScreen({ state }: { state: GameState }) {
   const long = q.prompt.length > 110;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-[112rem] flex-col gap-4 sm:gap-5 lg:gap-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <span className="h-12 w-2 rounded-full" style={{ background: q.categoryColor }} />
@@ -183,9 +209,9 @@ function QuestionScreen({ state }: { state: GameState }) {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-white/10 bg-gradient-to-b from-white/[0.04] to-transparent p-6 text-center sm:p-10">
+      <div className="rounded-2xl border border-white/15 bg-gradient-to-b from-white/[0.09] via-white/[0.035] to-transparent p-5 text-center shadow-[0_18px_50px_rgba(0,0,0,0.3)] sm:p-8 lg:p-12">
         {q.imageUrl && <img src={q.imageUrl} alt="Pregunta visual" className="mx-auto mb-6 max-h-[38vh] rounded-lg object-contain" />}
-        <div className={cn("font-display uppercase leading-[1.08]", long ? "text-[clamp(1.8rem,3.6vw,3.6rem)]" : "text-[clamp(2.2rem,5vw,5.5rem)]")}>
+        <div className={cn("mx-auto max-w-6xl font-display uppercase leading-[1.08] text-[#FFF9F1] [text-shadow:0_3px_20px_rgba(0,0,0,0.55)]", long ? "text-[clamp(1.65rem,3.2vw,3.7rem)]" : "text-[clamp(2rem,4.8vw,5.8rem)]")}>
           {q.prompt}
         </div>
       </div>
@@ -199,12 +225,12 @@ function QuestionScreen({ state }: { state: GameState }) {
                 key={i}
                 animate={eliminated ? { opacity: 0.18, scale: 0.96, filter: "grayscale(1)" } : { opacity: 1 }}
                 className={cn(
-                  "flex items-center gap-4 rounded-xl border bg-black/60 px-5 py-4",
+                  "flex items-center gap-4 rounded-xl border bg-black/70 px-5 py-4 shadow-[0_10px_25px_rgba(0,0,0,0.25)] sm:px-7 sm:py-5",
                   eliminated ? "border-white/5" : "border-white/15",
                 )}
               >
                 <span className="font-display text-4xl text-[#E8B923]">{optionLetter(i)}</span>
-                <span className="font-condensed text-2xl font-semibold sm:text-3xl">{o}</span>
+                <span className="font-condensed text-xl font-semibold sm:text-2xl lg:text-3xl">{o}</span>
               </motion.div>
             );
           })}

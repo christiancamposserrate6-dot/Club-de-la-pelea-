@@ -126,20 +126,27 @@ async function loadTiebreakIfNeeded(state: GameState): Promise<GameState> {
   return engine.loadTiebreakQuestion(state, q);
 }
 
-/** Categorías de las rondas anteriores de la partida (para rotarlas en el tablero). */
-function recentCategories(s: GameState): number[] {
-  return (s.board?.columns ?? []).map(c => c.categoryId);
-}
-
 async function buildBoardFor(s: GameState) {
-  const board = await repo.buildBoard(s.usedQuestionIds, s.settings.includeDemo, s.round, recentCategories(s));
-  if (board.cells.every(c => !c.question)) {
+  const configured = s.settings.categoryMode === "manual" ? s.settings.roundCategories?.[s.round - 1] : undefined;
+  if (s.settings.categoryMode === "manual" && (!configured || configured.length !== 5 || new Set(configured).size !== 5)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: `La ronda ${s.round} debe tener exactamente cinco categorías distintas` });
+  }
+  const categoryIds = await repo.pickRoundCategoryIds({
+    includeDemo: s.settings.includeDemo,
+    requestedIds: configured,
+    usedCategoryIds: (s.categoryHistory ?? []).flat(),
+  });
+  if (categoryIds.length !== 5) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No hay cinco categorías con preguntas en los cinco niveles solicitados" });
+  }
+  const board = await repo.buildBoard(s.usedQuestionIds, s.settings.includeDemo, s.round, categoryIds);
+  if (board.columns.length !== 5 || board.cells.length !== 25 || board.cells.some(c => !c.question)) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: "No hay preguntas disponibles para el tablero. Importa preguntas en Administración o habilita las DEMO.",
+      message: "No hay 25 preguntas disponibles para este tablero. Importa preguntas por categoría y dificultad en Administración.",
     });
   }
-  return board;
+  return { board, categoryIds };
 }
 
 /** Estado listo para mostrar: aplica tiempos vencidos y elecciones automáticas pendientes. */
@@ -171,8 +178,8 @@ export async function createGame(input: {
 export async function startGame(id: string) {
   return mutate(id, async s => {
     if (s.status !== "lobby") throw new TRPCError({ code: "BAD_REQUEST", message: "La partida ya fue iniciada" });
-    const board = await buildBoardFor({ ...s, round: 1 });
-    return engine.startGame(s, board);
+    const built = await buildBoardFor({ ...s, round: 1 });
+    return engine.startGame(s, built.board, built.categoryIds);
   });
 }
 
@@ -197,6 +204,7 @@ export async function wildcard(id: string, input: { playerId: string; wildcard: 
         categoryId: s.current.question.categoryId,
         excludeIds: s.usedQuestionIds,
         includeDemo: s.settings.includeDemo,
+        difficulty: s.current.question.difficulty,
       });
       if (!q) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No hay otra pregunta de esa categoría" });
       newQuestion = q;
@@ -223,8 +231,8 @@ export async function skip(id: string) {
 export async function roundAdvance(id: string) {
   return mutate(id, async s => {
     if (s.round >= s.settings.rounds) return engine.nextRound(s, { round: s.round + 1, columns: [], cells: [] });
-    const board = await buildBoardFor({ ...s, round: s.round + 1 });
-    return engine.nextRound(s, board);
+    const built = await buildBoardFor({ ...s, round: s.round + 1 });
+    return engine.nextRound(s, built.board, built.categoryIds);
   });
 }
 

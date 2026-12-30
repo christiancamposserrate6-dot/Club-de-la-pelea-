@@ -15,6 +15,8 @@ import { DEFAULT_SETTINGS } from "../shared/quiz/defaults";
 const settingsSchema = z.object({
   mode: z.enum(["individual", "equipos"]),
   rounds: z.number().int().min(1).max(20),
+  categoryMode: z.enum(["manual", "automatic"]).default("automatic"),
+  roundCategories: z.array(z.array(z.number().int().positive()).max(5)).max(20).default([]),
   timeSeconds: z.number().int().min(5).max(180),
   buzzSeconds: z.number().int().min(3).max(120),
   turnsPerPlayer: z.number().int().min(1).max(20).default(5),

@@ -73,6 +73,7 @@ export const WILDCARD_INFO: Record<
 export type Mode = "individual" | "equipos";
 export type AnswerMode = "pulsadores" | "turnos";
 export type StealPoints = "completos" | "mitad";
+export type CategoryMode = "manual" | "automatic";
 
 export interface WildcardSettings {
   enabled: boolean;
@@ -83,6 +84,10 @@ export interface WildcardSettings {
 export interface GameSettings {
   mode: Mode;
   rounds: number;
+  /** Cómo se definen las cinco columnas de cada ronda. */
+  categoryMode: CategoryMode;
+  /** Categorías elegidas manualmente, indexadas desde la ronda 1. */
+  roundCategories: number[][];
   timeSeconds: number;
   buzzSeconds: number;
   /** Turnos de cada participante en cada ronda (el tablero puede agotarse antes). */
@@ -107,6 +112,8 @@ export function defaultSettings(overrides: Partial<GameSettings> = {}): GameSett
   return {
     mode: "individual",
     rounds: 5,
+    categoryMode: "automatic",
+    roundCategories: [],
     timeSeconds: 30,
     buzzSeconds: 15,
     turnsPerPlayer: 5,
@@ -248,6 +255,8 @@ export interface GameState {
   turnOrder: string[];
   turnIndex: number;
   round: number;
+  /** Historial de columnas materializadas por ronda; evita repetir en sorteos automáticos. */
+  categoryHistory: number[][];
   turnCounter: number;
   turnsThisRound: number;
   usedQuestionIds: number[];

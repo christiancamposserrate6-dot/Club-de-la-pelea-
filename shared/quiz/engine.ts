@@ -33,6 +33,17 @@ const MAX_EVENTS = 40;
 export const PARTICIPANTS_MIN = 2;
 export const PARTICIPANTS_MAX = 10;
 
+export function validateCategorySettings(settings: GameSettings) {
+  if (settings.categoryMode !== "manual") return;
+  const rounds = Math.max(1, settings.rounds);
+  for (let i = 0; i < rounds; i += 1) {
+    const ids = settings.roundCategories?.[i] ?? [];
+    if (ids.length !== 5 || new Set(ids).size !== 5) {
+      fail("INVALID_CATEGORIES", `La ronda ${i + 1} debe tener exactamente cinco categorías distintas`);
+    }
+  }
+}
+
 function clone<T>(value: T): T {
   return structuredClone(value);
 }
@@ -108,7 +119,13 @@ export function createGame(input: {
   settings: GameSettings;
   participants: ParticipantInput[];
 }): GameState {
-  const { settings, participants } = input;
+  const settings = {
+    ...input.settings,
+    categoryMode: input.settings.categoryMode ?? "automatic",
+    roundCategories: input.settings.roundCategories ?? [],
+  };
+  const { participants } = input;
+  validateCategorySettings(settings);
   if (participants.length < PARTICIPANTS_MIN || participants.length > PARTICIPANTS_MAX) {
     fail("INVALID_PLAYERS", `La partida requiere entre ${PARTICIPANTS_MIN} y ${PARTICIPANTS_MAX} participantes`);
   }
@@ -140,6 +157,7 @@ export function createGame(input: {
     turnOrder: players.map(p => p.id),
     turnIndex: 0,
     round: 0,
+    categoryHistory: [],
     turnCounter: 0,
     turnsThisRound: 0,
     usedQuestionIds: [],
@@ -185,17 +203,24 @@ function maxTurnsThisRound(s: GameState) {
   return per * s.turnOrder.length;
 }
 
-function enterBoard(s: GameState, board: GameBoard) {
+function recordRoundCategories(s: GameState, categoryIds: number[]) {
+  const history = [...(s.categoryHistory ?? [])];
+  history[s.round - 1] = [...new Set(categoryIds)];
+  s.categoryHistory = history;
+}
+
+function enterBoard(s: GameState, board: GameBoard, categoryIds?: number[]) {
   const playable = board.cells.filter(c => c.question && !c.used);
   if (playable.length === 0) fail("NO_CATEGORIES", "No hay preguntas disponibles para construir el tablero");
   s.board = { round: s.round, columns: board.columns, cells: board.cells.map(c => ({ ...c, used: false, usedBy: null, openedAt: null })) };
+  recordRoundCategories(s, categoryIds ?? board.columns.map(c => c.categoryId));
   s.phase = "board";
   s.current = null;
   pushEvent(s, "round", `Ronda ${s.round}: tablero abierto con ${playable.length} casillas en ${board.columns.length} categorías.`);
 }
 
 /** Inicia la partida con el tablero de la primera ronda (construido por el servidor). */
-export function startGame(state: GameState, board: GameBoard): GameState {
+export function startGame(state: GameState, board: GameBoard, categoryIds?: number[]): GameState {
   if (state.status !== "lobby") fail("INVALID_PHASE", "La partida ya fue iniciada");
   const s = clone(state);
   s.status = "playing";
@@ -203,7 +228,7 @@ export function startGame(state: GameState, board: GameBoard): GameState {
   s.turnIndex = 0;
   s.turnsThisRound = 0;
   s.roundLightning = false;
-  enterBoard(s, board);
+  enterBoard(s, board, categoryIds);
   return touch(s);
 }
 
@@ -589,7 +614,7 @@ export function placeBet(state: GameState, input: { playerId: string; amount: nu
 // ---------------------------------------------------------------------------
 
 /** Pasa a la siguiente ronda o a la gran final. */
-export function nextRound(state: GameState, board: GameBoard): GameState {
+export function nextRound(state: GameState, board: GameBoard, categoryIds?: number[]): GameState {
   if (state.phase !== "round_end") fail("INVALID_PHASE", "La ronda no ha terminado");
   const s = clone(state);
   if (s.round >= s.settings.rounds) return touch(beginFinale(s));
@@ -597,7 +622,7 @@ export function nextRound(state: GameState, board: GameBoard): GameState {
   s.turnsThisRound = 0;
   s.roundLightning = s.settings.lightningLastRound && s.round === s.settings.rounds;
   if (s.roundLightning) pushEvent(s, "round", "¡RONDA RELÁMPAGO! Menos tiempo, puntos dobles.");
-  enterBoard(s, board);
+  enterBoard(s, board, categoryIds);
   return touch(s);
 }
 

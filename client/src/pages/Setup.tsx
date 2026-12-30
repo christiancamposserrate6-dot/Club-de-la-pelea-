@@ -9,7 +9,7 @@ import {
   type GameSettings,
   type WildcardId,
 } from "@shared/quiz/types";
-import { AlertTriangle, Minus, Plus, Shuffle, Trash2, Users } from "lucide-react";
+import { AlertTriangle, Check, Minus, Plus, Shuffle, Sparkles, Trash2, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useLocation } from "wouter";
@@ -81,6 +81,50 @@ function Stepper({ value, min, max, onChange, unit }: { value: number; min: numb
   );
 }
 
+function CategoryPicker({
+  categories,
+  selected,
+  includeDemo,
+  onToggle,
+}: {
+  categories: { id: number; name: string; color: string; total: number; real: number; active: boolean }[];
+  selected: number[];
+  includeDemo: boolean;
+  onToggle: (id: number) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+      {categories.map(category => {
+        const checked = selected.includes(category.id);
+        const available = (includeDemo ? category.total : category.real) > 0;
+        return (
+          <button
+            key={category.id}
+            type="button"
+            disabled={!available && !checked}
+            aria-pressed={checked}
+            onClick={() => onToggle(category.id)}
+            className={cn(
+              "relative min-h-16 overflow-hidden rounded-lg border px-3 py-2 text-left transition",
+              checked ? "border-[#E8B923] bg-[#E8B923]/15 gold-glow" : "border-white/10 bg-black/35 hover:border-white/30",
+              !available && !checked && "cursor-not-allowed opacity-35",
+            )}
+          >
+            <span className="absolute inset-y-0 left-0 w-1" style={{ background: category.color }} />
+            <span className="flex items-start gap-2 pl-1">
+              <span className="min-w-0 flex-1 font-condensed text-sm font-semibold uppercase leading-tight">{category.name}</span>
+              {checked && <Check className="h-4 w-4 shrink-0 text-[#E8B923]" />}
+            </span>
+            <span className="mt-1 block pl-1 text-[10px] uppercase tracking-wider text-white/40">
+              {available ? `${includeDemo ? category.total : category.real} preguntas` : "Sin banco disponible"}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function Setup() {
   const [, navigate] = useLocation();
   const defaultsQ = trpc.config.defaults.useQuery();
@@ -105,6 +149,8 @@ export default function Setup() {
 
   const upd = <K extends keyof GameSettings>(k: K, v: GameSettings[K]) => setSettings(s => ({ ...s, [k]: v }));
   const isTeams = settings.mode === "equipos";
+  const categories = catsQ.data ?? [];
+  const roundCategories = settings.roundCategories ?? [];
 
   const playable = useMemo(() => {
     const cats = catsQ.data ?? [];
@@ -145,7 +191,28 @@ export default function Setup() {
     const names = participants.map(p => p.name.trim());
     if (names.some(n => !n)) return toast.error(isTeams ? "Todos los equipos necesitan nombre" : "Todos los participantes necesitan nombre");
     if (new Set(names.map(n => n.toLowerCase())).size !== names.length) return toast.error("Hay nombres repetidos");
+    if (settings.categoryMode === "manual") {
+      const missing = Array.from({ length: settings.rounds }, (_, i) => (roundCategories[i] ?? []).length !== 5 ? i + 1 : 0).filter(Boolean);
+      if (missing.length) return toast.error(`Elige exactamente cinco categorías para la ronda ${missing[0]}`);
+    }
     create.mutate({ title, settings, participants });
+  };
+
+  const updateRounds = (rounds: number) => {
+    setSettings(prev => ({ ...prev, rounds, roundCategories: (prev.roundCategories ?? []).slice(0, rounds) }));
+  };
+
+  const toggleRoundCategory = (roundIndex: number, categoryId: number) => {
+    setSettings(prev => {
+      const next = Array.from({ length: Math.max(prev.rounds, roundIndex + 1) }, (_, i) => [...(prev.roundCategories?.[i] ?? [])]);
+      const current = next[roundIndex] ?? [];
+      if (current.includes(categoryId)) next[roundIndex] = current.filter(id => id !== categoryId);
+      else if (current.length >= 5) {
+        toast.error("Cada ronda admite exactamente cinco categorías");
+        return prev;
+      } else next[roundIndex] = [...current, categoryId];
+      return { ...prev, roundCategories: next };
+    });
   };
 
   return (
@@ -238,7 +305,7 @@ export default function Setup() {
             <div className="grid grid-cols-1 gap-4">
               <div className="flex items-center justify-between">
                 <span className="font-condensed uppercase text-white/70">Rondas</span>
-                <Stepper value={settings.rounds} min={1} max={20} onChange={v => upd("rounds", v)} />
+                <Stepper value={settings.rounds} min={1} max={20} onChange={updateRounds} />
               </div>
               <div className="flex items-center justify-between">
                 <span className="font-condensed uppercase text-white/70">Tiempo para responder</span>
@@ -250,6 +317,41 @@ export default function Setup() {
               </div>
               <Toggle checked={settings.lightningLastRound} onChange={v => upd("lightningLastRound", v)} label="Ronda relámpago final" sub="La última ronda: mitad de tiempo y puntos dobles" />
             </div>
+          </Section>
+
+          <Section title="Categorías del tablero" hint="Cada ronda muestra cinco columnas y 25 preguntas reales, una por categoría y dificultad.">
+            <Segmented
+              value={settings.categoryMode}
+              onChange={v => upd("categoryMode", v)}
+              options={[
+                { value: "manual", label: "Elegir categorías", sub: "Selecciona cinco por ronda" },
+                { value: "automatic", label: "Sorteo automático", sub: "Rota categorías al azar" },
+              ]}
+            />
+            {settings.categoryMode === "automatic" ? (
+              <div className="mt-4 flex items-start gap-3 rounded-lg border border-[#C8102E]/30 bg-[#C8102E]/10 p-4 text-sm">
+                <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-[#E8B923]" />
+                <div>
+                  <div className="font-condensed text-base font-semibold uppercase text-[#F6D77A]">Sorteo persistido por ronda</div>
+                  <p className="mt-1 text-white/55">El servidor sortea cinco categorías distintas, evita repetirlas hasta agotar las disponibles y guarda el resultado para que TV y control vean el mismo tablero.</p>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 flex flex-col gap-4">
+                {Array.from({ length: settings.rounds }, (_, roundIndex) => {
+                  const selected = roundCategories[roundIndex] ?? [];
+                  return (
+                    <div key={roundIndex} className="rounded-lg border border-white/10 bg-black/25 p-3">
+                      <div className="mb-3 flex items-center justify-between gap-3">
+                        <div className="font-display text-lg uppercase">Ronda {roundIndex + 1}</div>
+                        <div className={cn("font-condensed text-sm uppercase tracking-wider", selected.length === 5 ? "text-[#E8B923]" : "text-white/45")}>{selected.length}/5 seleccionadas</div>
+                      </div>
+                      <CategoryPicker categories={categories} selected={selected} includeDemo={settings.includeDemo} onToggle={id => toggleRoundCategory(roundIndex, id)} />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </Section>
 
           <Section title="Tablero y turnos">
@@ -339,7 +441,7 @@ export default function Setup() {
             </div>
           </Section>
 
-          <button onClick={submit} disabled={create.isPending} className="btn-pelea sticky bottom-4 z-20 rounded-lg py-5 text-3xl shadow-2xl">
+          <button onClick={submit} disabled={create.isPending} className="btn-pelea rounded-lg py-5 text-3xl shadow-2xl">
             {create.isPending ? "Creando…" : "Abrir las puertas"}
           </button>
           <button

@@ -12,6 +12,7 @@ import {
   type Question,
 } from "../../drizzle/schema";
 import { BASE_CATEGORIES } from "../../shared/quiz/categories";
+import { chooseAutomaticCategoryIds } from "../../shared/quiz/categorySelection";
 import { nanoid } from "nanoid";
 import type { BoardCell, GameBoard, GameState, QuestionSnapshot, GameSummary } from "../../shared/quiz/types";
 import { BOARD_ROWS } from "../../shared/quiz/types";
@@ -588,22 +589,59 @@ function shuffleInPlace<T>(arr: T[]): T[] {
   return arr;
 }
 
+/** Categorías activas con al menos una pregunta real/disponible en cada dificultad. */
+export async function eligibleBoardCategoryIds(includeDemo: boolean): Promise<number[]> {
+  const d = await db();
+  const conds = [eq(questions.active, true), eq(categories.active, true)];
+  if (!includeDemo) conds.push(eq(questions.isDemo, false));
+  const rows = await d
+    .select({ categoryId: questions.categoryId, difficulty: questions.difficulty })
+    .from(questions)
+    .innerJoin(categories, eq(categories.id, questions.categoryId))
+    .where(and(...conds));
+  const byCategory = new Map<number, Set<string>>();
+  for (const row of rows) {
+    const set = byCategory.get(row.categoryId) ?? new Set<string>();
+    set.add(row.difficulty);
+    byCategory.set(row.categoryId, set);
+  }
+  return [...byCategory.entries()]
+    .filter(([, difficulties]) => BOARD_ROWS.every(row => difficulties.has(row)))
+    .map(([categoryId]) => categoryId);
+}
+
+/** Materializa cinco categorías manuales o las sortea priorizando las no usadas. */
+export async function pickRoundCategoryIds(input: {
+  includeDemo: boolean;
+  requestedIds?: number[];
+  usedCategoryIds?: number[];
+}): Promise<number[]> {
+  const eligible = await eligibleBoardCategoryIds(input.includeDemo);
+  if (input.requestedIds) {
+    const requested = [...new Set(input.requestedIds)];
+    return requested.length === 5 && requested.every(id => eligible.includes(id)) ? requested : [];
+  }
+  return chooseAutomaticCategoryIds(eligible, [input.usedCategoryIds ?? []]);
+}
+
 /**
- * Construye el tablero de una ronda: 5 categorías × 5 dificultades.
- * Elige las categorías con más preguntas disponibles (las menos usadas últimamente tienen prioridad en el desempate)
- * y asigna a cada casilla una pregunta real del banco de esa categoría y dificultad (nunca una pregunta ya usada).
- * Una casilla queda con `question: null` si no hay preguntas de esa dificultad; el motor la deshabilita.
+ * Construye el tablero de una ronda: cinco categorías × cinco dificultades.
+ * Cada casilla se elige por la combinación exacta categoría+dificultad. Primero
+ * excluye todo el historial de la partida y solo reutiliza una combinación
+ * agotada; nunca duplica una pregunta dentro del tablero materializado.
  */
 export async function buildBoard(
   usedIds: number[],
   includeDemo: boolean,
   round: number,
-  recentCategoryIds: number[] = [],
+  categoryIds: number[] = [],
 ): Promise<GameBoard> {
   const d = await db();
-  const conds = [eq(questions.active, true), eq(categories.active, true)];
+  const selectedIds = categoryIds.length ? [...new Set(categoryIds)] : await pickRoundCategoryIds({ includeDemo });
+  if (selectedIds.length !== 5) return { round, columns: [], cells: [] };
+
+  const conds = [eq(questions.active, true), eq(categories.active, true), inArray(questions.categoryId, selectedIds)];
   if (!includeDemo) conds.push(eq(questions.isDemo, false));
-  if (usedIds.length) conds.push(sql`${questions.id} not in (${sql.join(usedIds.map(id => sql`${id}`), sql`, `)})`);
   const pool = await d
     .select({ q: questions, c: categories })
     .from(questions)
@@ -611,34 +649,34 @@ export async function buildBoard(
     .where(and(...conds));
   if (!pool.length) return { round, columns: [], cells: [] };
 
-  // Agrupar por categoría y dificultad (preferir preguntas reales sobre DEMO si hay).
-  const byCat = new Map<number, { c: Category; byDiff: Map<string, Question[]>; total: number }>();
+  const byCat = new Map<number, { c: Category; byDiff: Map<Question["difficulty"], Question[]> }>();
   for (const { q, c } of pool) {
     let entry = byCat.get(c.id);
     if (!entry) {
-      entry = { c, byDiff: new Map(), total: 0 };
+      entry = { c, byDiff: new Map() };
       byCat.set(c.id, entry);
     }
     const list = entry.byDiff.get(q.difficulty) ?? [];
     list.push(q);
     entry.byDiff.set(q.difficulty, list);
-    entry.total += 1;
   }
-  const recent = new Set(recentCategoryIds);
-  const ranked = [...byCat.values()].sort((a, b) => {
-    const ra = recent.has(a.c.id) ? 1 : 0;
-    const rb = recent.has(b.c.id) ? 1 : 0;
-    return ra - rb || b.total - a.total || a.c.id - b.c.id;
-  });
-  const chosen = shuffleInPlace(ranked.slice(0, 5)).sort((a, b) => a.c.sortOrder - b.c.sortOrder || a.c.id - b.c.id);
+  const chosen = selectedIds.map(id => byCat.get(id)).filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+  if (chosen.length !== 5) return { round, columns: [], cells: [] };
 
   const cells: BoardCell[] = [];
+  const used = new Set(usedIds);
+  const selectedQuestionIds = new Set<number>();
   for (const entry of chosen) {
     for (const diff of BOARD_ROWS) {
       const list = entry.byDiff.get(diff) ?? [];
       const real = list.filter(q => !q.isDemo);
-      const from = real.length ? real : list;
+      const fresh = list.filter(q => !used.has(q.id) && !selectedQuestionIds.has(q.id));
+      const freshReal = fresh.filter(q => !q.isDemo);
+      const reusable = list.filter(q => !selectedQuestionIds.has(q.id));
+      const reusableReal = reusable.filter(q => !q.isDemo);
+      const from = freshReal.length ? freshReal : reusableReal.length ? reusableReal : fresh.length ? fresh : reusable.length ? reusable : real.length ? real : list;
       const q = from.length ? from[Math.floor(Math.random() * from.length)] : null;
+      if (q) selectedQuestionIds.add(q.id);
       cells.push({
         id: `${entry.c.id}-${diff}`,
         categoryId: entry.c.id,

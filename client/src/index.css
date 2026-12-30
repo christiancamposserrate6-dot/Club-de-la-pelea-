@@ -283,6 +283,16 @@
     backdrop-filter: blur(8px);
   }
 
+  /* La vista TV trabaja con una retícula de altura estable para que 16:9 no
+     deje huecos ni comprima las cinco filas del tablero. */
+  .tv-board {
+    min-height: 0;
+  }
+  .tv-board button:focus-visible {
+    outline: 3px solid var(--gold-soft);
+    outline-offset: 3px;
+  }
+
   .scrollbar-thin::-webkit-scrollbar {
     height: 6px;
     width: 6px;
