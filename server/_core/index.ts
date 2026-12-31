@@ -4,6 +4,7 @@ import { createApp } from "./app";
 async function startServer() {
   const server = createServer();
   const app = await createApp({ server });
+  server.on("request", app);
   server.on("error", error => {
     console.error("Server failed:", error.message);
     process.exit(1);
