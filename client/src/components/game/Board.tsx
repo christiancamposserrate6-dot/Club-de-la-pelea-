@@ -131,7 +131,7 @@ function BoardCellView({
     empty && "cursor-not-allowed border-white/8 bg-black/35 opacity-55",
     used && !empty && "cursor-default border-white/12 bg-[#080707]",
     isCurrent && "border-[#E8B923] ring-4 ring-[#E8B923]/20",
-    playable && !isCurrent && "border-white/20 bg-gradient-to-b from-[#5a1422] via-[#260811] to-[#0c0507] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_8px_20px_rgba(0,0,0,0.42)]",
+    playable && !isCurrent && "tv-board-cell border-white/30 bg-gradient-to-b from-[#7b1d32] via-[#42101d] to-[#1b070d] shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_8px_20px_rgba(0,0,0,0.42)]",
     playable && interactive && "cursor-pointer hover:-translate-y-0.5 hover:border-[#F6D77A] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_0_30px_rgba(232,185,35,0.38)] active:translate-y-0 active:scale-[0.98]",
   );
 
@@ -152,7 +152,7 @@ function BoardCellView({
         </span>
       ) : (
         <span className="flex flex-col items-center">
-          <span className="font-display text-[clamp(1.8rem,3.6vw,4rem)] leading-none tabular-nums bg-gradient-to-b from-[#FFF6CF] via-[#F6D77A] to-[#B8860B] bg-clip-text text-transparent drop-shadow-[0_0_12px_rgba(232,185,35,0.62)]">{points}</span>
+          <span className="board-points font-display text-[clamp(1.8rem,3.6vw,4rem)] leading-none tabular-nums text-[#F6D77A] drop-shadow-[0_0_12px_rgba(232,185,35,0.62)]">{points}</span>
           <span className="mt-1 font-condensed text-[9px] uppercase tracking-[0.3em] text-white/55 sm:text-[11px]">puntos</span>
         </span>
       )}
@@ -160,7 +160,7 @@ function BoardCellView({
   );
 
   return (
-    <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay }} style={playable ? { borderBottomColor: color } : undefined}>
+      <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay }} style={playable ? { borderBottomColor: color, borderLeftColor: color } : undefined}>
       {playable && onSelect ? (
         <button type="button" onClick={() => onSelect(cell!.id)} className={base} aria-label={`${points} puntos, ${cell!.question!.categoryName}, ${DIFFICULTY_LABELS_SHORT[cell!.difficulty]}`}>
           {content}

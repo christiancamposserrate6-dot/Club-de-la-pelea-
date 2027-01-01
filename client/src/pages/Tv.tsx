@@ -52,7 +52,7 @@ export default function Tv() {
 
   return (
     <div className="flex min-h-[100svh] flex-col overflow-hidden bg-transparent text-[#F5F1EA]">
-      <StageBackground image={s.phase === "finished" ? IMAGES.final : undefined} dim={s.phase === "finished" ? 0.55 : s.phase === "board" ? 0.82 : 0.7} />
+      <StageBackground image={s.phase === "finished" ? IMAGES.final : undefined} dim={s.phase === "finished" ? 0.55 : s.phase === "board" ? 0.58 : 0.7} />
       <TvHeader state={s} />
       <main className={cn("relative flex min-h-0 flex-1 items-center justify-center py-2 sm:py-3", s.phase === "board" ? "px-2 sm:px-5" : "px-4 sm:px-10")}>
         <AnimatePresence mode="wait">

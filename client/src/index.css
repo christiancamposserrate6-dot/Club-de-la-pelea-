@@ -293,6 +293,21 @@
     outline-offset: 3px;
   }
 
+  /* Algunos navegadores integrados de TV no soportan correctamente
+     bg-clip:text y dejan los números transparentes. */
+  .board-points {
+    color: #F6D77A;
+    -webkit-text-fill-color: #F6D77A;
+  }
+  @media (min-width: 768px) {
+    .tv-board-cell {
+      border-color: rgba(255, 246, 207, 0.38);
+    }
+    .tv-board-cell:hover {
+      filter: brightness(1.12);
+    }
+  }
+
   .scrollbar-thin::-webkit-scrollbar {
     height: 6px;
     width: 6px;
